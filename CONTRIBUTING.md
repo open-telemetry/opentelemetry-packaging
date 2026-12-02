@@ -52,6 +52,7 @@ packaging/
     config.json              Supported packages and architectures
     Dockerfile               Shared package extraction and image definition
   obs/                       Minimal OBS API client in place of osc: commit sources, wait for the builds, release (see its README)
+  mirror/                    Fetches and verifies signed DEB and RPM repository metadata from OBS
   repo/                      APT and YUM repository generation scripts, and the debbuild rebuild
   tests/                     Integration tests
     metadata/                       Host-side metadata validation (no containers needed)
@@ -306,7 +307,7 @@ See [the image documentation](packaging/images/README.md) for configuration, ima
 
 ### Go command unit tests (fast, no containers)
 
-Unit tests cover the Go commands, the package builder, package-image configuration, and build-plan selection.
+Unit tests cover the Go commands, the package builder, package-image configuration, build-plan selection, the OBS client, and repository metadata verification.
 
 ```sh
 make go-unit-tests
