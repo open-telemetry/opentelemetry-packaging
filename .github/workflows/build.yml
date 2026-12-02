@@ -38,7 +38,7 @@ jobs:
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           # renovate: datasource=github-releases depName=astral-sh/uv
-          version: "0.13.10"
+          version: "0.13.12"
 
       - name: Run the Go command unit tests
         run: make go-unit-tests
