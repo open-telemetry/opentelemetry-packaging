@@ -53,7 +53,8 @@ env:
 
 jobs:
   mirror:
-    if: github.repository == 'open-telemetry/opentelemetry-packaging'
+    # MIRROR_PAUSED keeps a rollback in place until OBS serves good metadata.
+    if: github.repository == 'open-telemetry/opentelemetry-packaging' && vars.MIRROR_PAUSED != 'true'
     runs-on: ubuntu-26.04
     permissions:
       contents: read

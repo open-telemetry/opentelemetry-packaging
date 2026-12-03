@@ -165,6 +165,13 @@ It also prunes backups that a failed run left without `_complete` once they are 
 Packages and old RPM index objects remain available, so restoring metadata does not require restoring packages.
 Do not overlap a manual restore with a mirror workflow run.
 
+Every mirror run publishes what OBS serves at the time, so the next release would undo a rollback while OBS still serves the bad metadata.
+Before restoring, pause the mirror by setting the repository variable `MIRROR_PAUSED` to `true`, which skips every run, automatic or dispatched.
+
+```sh
+gh variable set MIRROR_PAUSED --body true
+```
+
 Use an S3 client with the same bucket-scoped credentials and R2 endpoint to list snapshots.
 For the AWS CLI examples below, supply `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` through the environment and set `AWS_DEFAULT_REGION=auto`; do not put credential values in commands or shell history.
 Also set `AWS_REQUEST_CHECKSUM_CALCULATION=when_required` and `AWS_RESPONSE_CHECKSUM_VALIDATION=when_required`, as the mirror does for R2 compatibility; recent AWS CLI versions otherwise add checksums to every upload by default.
@@ -198,6 +205,12 @@ aws s3 cp "./mirror-rollback/$RESTORE_REPO/$file" "s3://$R2_BUCKET/$RESTORE_REPO
 Metadata is cached at the edge for 5 minutes, so allow that interval for a rollback to reach clients.
 Immediately after either a publication or rollback, independently cached metadata can cause a transient apt hash mismatch or dnf metadata-signature error; retry after the cache expires.
 No package objects are replaced during either operation.
+
+Once OBS serves good metadata again, delete the variable to resume mirroring, and dispatch a dry run to review what the next publication will change.
+
+```sh
+gh variable delete MIRROR_PAUSED
+```
 
 The [mirror library documentation](pkg/mirror/README.md) lists every configuration variable and flag for local runs.
 Runtime credentials are always supplied through the environment.
