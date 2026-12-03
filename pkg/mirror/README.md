@@ -20,7 +20,7 @@ Configuration values remain strings until validation so an explicit flag can rep
 | `MIRROR_FALLBACK_ORIGIN` | `-fallback-origin` | Fallback base URL for failed requests or checksums. |
 | `MIRROR_REPOS` | `-repos` | Comma-separated repository names; `rpm` uses RPM metadata, others use flat DEB metadata. |
 | `MIRROR_KEY_FINGERPRINT` | `-key-fingerprint` | Full primary signing-key fingerprint. |
-| `MIRROR_BASE_URL` | `-base-url` | Public base URL used in the generated RPM repo file. |
+| `MIRROR_BASE_URL` | `-base-url` | Public base URL used for `baseurl` and `gpgkey` in the generated RPM repo file. The upstream workflow uses `https://packages.opentelemetry.io`. |
 | `MIRROR_SNAPSHOTS` | `-snapshots` | Positive number of complete metadata backups to retain per repository. |
 | `MIRROR_DRY_RUN` | `-dry-run` | Verify and report without bucket writes; false when unset. |
 | `MIRROR_WAIT` | `-wait` | Bounded publication wait, as a Go duration; zero when unset. |

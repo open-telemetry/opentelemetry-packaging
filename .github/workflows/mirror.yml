@@ -43,7 +43,7 @@ env:
   MIRROR_SNAPSHOTS: "10"
   # Forks can use their own test bucket and public domain.
   R2_BUCKET: ${{ vars.R2_BUCKET || 'opentelemetry' }}
-  MIRROR_BASE_URL: ${{ vars.MIRROR_BASE_URL || 'https://opentelemetry.cdn.cncf.io' }}
+  MIRROR_BASE_URL: ${{ vars.MIRROR_BASE_URL || 'https://packages.opentelemetry.io' }}
 
 jobs:
   mirror:

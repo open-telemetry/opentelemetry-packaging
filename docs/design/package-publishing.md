@@ -39,6 +39,7 @@ The work is split into phases.
    This document covers this phase only in outline.
 3. **Blob storage mirror.** Mirror the published repositories to blob storage behind a project domain.
    Cloudflare R2 serves unchanged OBS repositories through `opentelemetry.cdn.cncf.io`, synchronized after successful stable releases.
+   Users reach the CDN through `packages.opentelemetry.io`.
 4. **Retire GitHub Pages.**
 
 ### Goals
@@ -100,7 +101,8 @@ flowchart TD
     ci -- "source commit" --> build["OBS: home:opentelemetry:stable:build<br/>builds every repository and architecture"]
     build -- "release (copies the binaries)" --> stable["OBS: home:opentelemetry:stable<br/>signs, generates repository metadata, publishes"]
     stable -- "GitHub Actions verifies and mirrors" --> mirror["Cloudflare R2<br/>opentelemetry.cdn.cncf.io"]
-    mirror --> users["Users<br/>signed apt and dnf repositories"]
+    users["Users"] --> publicHost["packages.opentelemetry.io"]
+    publicHost -- "HTTP 302, same path" --> mirror
 ```
 
 The mirror copies the published repositories to blob storage on a project domain.
@@ -242,8 +244,8 @@ It never handles a private signing key or regenerates repository metadata.
 
 The bucket contains `debian/`, `ubuntu/`, and `rpm/` at its root.
 DEB repositories remain flat repositories, and RPM indexes retain their content-addressed names under `rpm/repodata/`.
-The mirror generates `rpm/opentelemetry.repo` with the public mirror URL, `gpgcheck=1`, and `repo_gpgcheck=1`, replacing the OBS-generated file that points at the build service.
-The eventual `packages.opentelemetry.io` entry point and user-facing install instructions are separate from this phase.
+Requests to `https://packages.opentelemetry.io` receive an HTTP 302 redirect to the same path on `https://opentelemetry.cdn.cncf.io`.
+The mirror generates `rpm/opentelemetry.repo` with repository and signing-key URLs on `packages.opentelemetry.io` and enables both `gpgcheck=1` and `repo_gpgcheck=1`.
 
 ### Verification and immutability
 

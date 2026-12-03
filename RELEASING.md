@@ -103,12 +103,14 @@ That PR changes the `otel-config-check` binary the Python package ships, so expe
 ## Mirroring to R2
 
 The [mirror workflow](.github/workflows/mirror.yml) publishes the signed OBS `debian`, `ubuntu`, and `rpm` repositories to Cloudflare R2 after a successful stable release.
-It copies the original metadata and packages and generates `rpm/opentelemetry.repo` using `https://opentelemetry.cdn.cncf.io`, with both package and repository signature checks enabled.
+It copies the original metadata and packages and generates `rpm/opentelemetry.repo` with both package and repository signature checks enabled.
+After publication, users can fetch the file at `https://packages.opentelemetry.io/rpm/opentelemetry.repo`, which redirects to the same path on the CDN.
+The `baseurl` and `gpgkey` entries inside the file also use `https://packages.opentelemetry.io`.
 GitHub Pages publishing and its install instructions remain separate until their retirement in phase 4.
 
 The workflow uses the repository secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_ENDPOINT`.
 The token needs Object Read & Write access to the mirror bucket only; no Cloudflare cache-management token is needed.
-Repository variables `R2_BUCKET` and `MIRROR_BASE_URL` override the upstream defaults `opentelemetry` and `https://opentelemetry.cdn.cncf.io`, allowing a fork to use its own test bucket.
+Repository variables `R2_BUCKET` and `MIRROR_BASE_URL` override the upstream defaults `opentelemetry` and `https://packages.opentelemetry.io`, allowing a fork to use its own test bucket.
 The official-repository guard must be restored after any temporary relaxation for fork testing.
 
 ### Dispatch and dry runs
