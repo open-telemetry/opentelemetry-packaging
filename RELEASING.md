@@ -167,6 +167,7 @@ Do not overlap a manual restore with a mirror workflow run.
 
 Use an S3 client with the same bucket-scoped credentials and R2 endpoint to list snapshots.
 For the AWS CLI examples below, supply `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` through the environment and set `AWS_DEFAULT_REGION=auto`; do not put credential values in commands or shell history.
+Also set `AWS_REQUEST_CHECKSUM_CALCULATION=when_required` and `AWS_RESPONSE_CHECKSUM_VALIDATION=when_required`, as the mirror does for R2 compatibility; recent AWS CLI versions otherwise add checksums to every upload by default.
 `R2_BUCKET` and `R2_ENDPOINT` refer to the same configuration as the workflow.
 
 ```sh
