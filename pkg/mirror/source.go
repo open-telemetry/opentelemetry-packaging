@@ -164,8 +164,9 @@ func (s *Source) fromOrigins(ctx context.Context, repo, name string, fetch func(
 	return fmt.Errorf("fetching %s/%s: %w", repo, name, errors.Join(failures...))
 }
 
-// get retries transport and read failures. A checksum failure moves straight to
-// the fallback origin rather than downloading the same stale response again.
+// get retries transport and response read failures. A checksum failure moves
+// straight to the fallback origin rather than downloading the same stale
+// response again, and any other error of consume fails the request at once.
 // get owns and closes each response body after consume returns, including on error.
 func (s *Source) get(ctx context.Context, target string, consume func(io.Reader) error) error {
 	return s.retry(ctx, func() error {
@@ -181,14 +182,16 @@ func (s *Source) get(ctx context.Context, target string, consume func(io.Reader)
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode == http.StatusOK {
-			err := consume(resp.Body)
+			err := consume(bodyReader{resp.Body})
 			if err == nil {
 				return nil
 			}
-			if errors.Is(err, errInconsistent) {
-				return backoff.Permanent(err)
+			// Only a failure to read the response is worth another request;
+			// a size limit or a local disk error would fail the same way.
+			if _, ok := errors.AsType[bodyError](err); ok {
+				return fmt.Errorf("%w: %w", ErrOriginNotReady, err)
 			}
-			return fmt.Errorf("%w: %w", ErrOriginNotReady, err)
+			return backoff.Permanent(err)
 		}
 		err = fmt.Errorf("GET %s: %s", target, resp.Status)
 		// OBS's download server can lag behind the publisher with 404s.
@@ -204,6 +207,23 @@ func (s *Source) get(ctx context.Context, target string, consume func(io.Reader)
 			s.Logf("retrying %s in %s: %v", target, delay, err)
 		}
 	})
+}
+
+// bodyError marks a failure to read a response body, as opposed to an error
+// of the code consuming it.
+type bodyError struct{ err error }
+
+func (e bodyError) Error() string { return e.err.Error() }
+func (e bodyError) Unwrap() error { return e.err }
+
+type bodyReader struct{ r io.Reader }
+
+func (b bodyReader) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if err != nil && err != io.EOF {
+		err = bodyError{err}
+	}
+	return n, err
 }
 
 func (s *Source) retry(ctx context.Context, operation backoff.Operation, notify backoff.Notify) error {

@@ -5,7 +5,9 @@ package mirror
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -240,6 +242,25 @@ func TestSourceRetriesInterruptedBody(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "complete", string(body))
 	require.Equal(t, 2, calls)
+}
+
+// TestSourceDoesNotRetryLocalFailures checks that a failure of the code consuming a complete response, such as the metadata size limit or a full disk, is not sent again.
+func TestSourceDoesNotRetryLocalFailures(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		fmt.Fprint(w, "complete")
+	}))
+	t.Cleanup(server.Close)
+	s := sourceForTest(t, server.URL, server.URL)
+	s.Retries = 2
+	err := s.get(t.Context(), server.URL+"/debian/Packages", func(r io.Reader) error {
+		_, err := io.ReadAll(r)
+		return errors.Join(err, errors.New("no space left on device"))
+	})
+	require.ErrorContains(t, err, "no space left on device")
+	require.NotErrorIs(t, err, ErrOriginNotReady)
+	require.Equal(t, 1, calls)
 }
 
 // TestSourceCancellationDuringBackoff checks that cancellation interrupts the library's retry wait.
