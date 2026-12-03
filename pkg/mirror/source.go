@@ -99,8 +99,8 @@ var errInconsistent = errors.New("repository metadata is inconsistent")
 var ErrOriginNotReady = errors.New("origin is not ready")
 
 func (s *Source) snapshot(ctx context.Context, repo string, fetch func(context.Context, string) (*Snapshot, error)) (*Snapshot, error) {
-	if err := validPath(repo); err != nil || strings.Contains(repo, "/") {
-		return nil, fmt.Errorf("invalid repository name %q", repo)
+	if err := validRepository(repo); err != nil {
+		return nil, err
 	}
 	var snapshot *Snapshot
 	err := s.retry(ctx, func() error {
@@ -254,6 +254,14 @@ func readMetadata(r io.Reader) ([]byte, error) {
 		return nil, errors.New("metadata exceeds 64 MiB limit")
 	}
 	return body, nil
+}
+
+// validRepository checks a repository name, which is a single path segment.
+func validRepository(repo string) error {
+	if validPath(repo) != nil || strings.Contains(repo, "/") {
+		return fmt.Errorf("invalid repository name %q", repo)
+	}
+	return nil
 }
 
 // Metadata paths become both URLs and bucket keys. Reject aliases and URL

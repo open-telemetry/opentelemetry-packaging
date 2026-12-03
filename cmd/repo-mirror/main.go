@@ -32,9 +32,6 @@ func main() {
 	if fs.NArg() != 0 {
 		log.Fatal("error: unexpected positional arguments")
 	}
-	if err := config.Validate(); err != nil {
-		log.Fatalf("error: %v", err)
-	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

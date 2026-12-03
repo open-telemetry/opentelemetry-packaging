@@ -164,9 +164,6 @@ func (p *Publication) Apply(ctx context.Context, store Store) error {
 		}
 	}
 	for _, key := range p.PruneKeys {
-		if !strings.HasPrefix(key, snapshotsPrefix) || validPath(key) != nil {
-			return fmt.Errorf("refusing to prune non-snapshot key %q", key)
-		}
 		if err := store.DeleteSnapshot(ctx, key); err != nil {
 			return err
 		}

@@ -119,8 +119,8 @@ func (s *Source) Prepare(ctx context.Context, bucket ObjectReader, snapshots []*
 			return nil, errors.New("nil repository snapshot")
 		}
 		repo := snapshot.Repository
-		if err := validPath(repo); err != nil || strings.Contains(repo, "/") {
-			return nil, fmt.Errorf("invalid repository name %q", repo)
+		if err := validRepository(repo); err != nil {
+			return nil, err
 		}
 		if _, exists := seen[repo]; exists {
 			return nil, fmt.Errorf("duplicate repository %q", repo)

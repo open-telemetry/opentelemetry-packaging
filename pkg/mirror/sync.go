@@ -75,7 +75,7 @@ func Sync(ctx context.Context, source *Source, store Store, options SyncOptions)
 	seen := make(map[string]struct{})
 	for _, repo := range options.Repositories {
 		_, duplicate := seen[repo]
-		if validPath(repo) != nil || strings.Contains(repo, "/") || duplicate {
+		if validRepository(repo) != nil || duplicate {
 			return nil, fmt.Errorf("invalid or duplicate repository %q", repo)
 		}
 		seen[repo] = struct{}{}
@@ -96,7 +96,7 @@ func Sync(ctx context.Context, source *Source, store Store, options SyncOptions)
 		snapshots = append(snapshots, snapshot)
 	}
 	for _, snapshot := range snapshots {
-		if snapshot.Repository == "rpm" {
+		if snapshot.PackageExtension == ".rpm" {
 			snapshot.Metadata[rpmRepoFilename] = repoFile
 		}
 	}

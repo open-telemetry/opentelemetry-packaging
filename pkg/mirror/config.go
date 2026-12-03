@@ -131,7 +131,7 @@ func (c Config) syncOptions() (SyncOptions, error) {
 	for repo := range strings.SplitSeq(c.Repositories, ",") {
 		repo = strings.TrimSpace(repo)
 		_, duplicate := seen[repo]
-		if validPath(repo) != nil || strings.Contains(repo, "/") || duplicate {
+		if validRepository(repo) != nil || duplicate {
 			failures = append(failures, errors.New("MIRROR_REPOS (-repos) must contain distinct repository names"))
 			break
 		}

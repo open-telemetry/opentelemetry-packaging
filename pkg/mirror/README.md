@@ -11,7 +11,7 @@ The OBS settings are required only when `MIRROR_WAIT` is longer than zero.
 Flags override environment variables, including an explicitly false `-dry-run=false`.
 Credential values have no corresponding flags.
 
-The command builds a `Config` with `ConfigFromEnv`, registers overrides with `MountConfigFlags`, parses its flag set, and calls `Config.Validate` before `Run`.
+The command builds a `Config` with `ConfigFromEnv`, registers overrides with `MountConfigFlags`, parses its flag set, and passes the result to `Run`, which calls `Config.Validate` before any network request.
 Configuration values remain strings until validation so an explicit flag can replace an invalid environment value.
 `Run` receives the configuration and a logging callback, and returns the sync result; the command writes the result to stdout and the GitHub job summary.
 
