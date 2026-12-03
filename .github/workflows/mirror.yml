@@ -1,0 +1,73 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+name: Mirror repositories to R2
+
+on:
+  workflow_call:
+    inputs:
+      dry_run:
+        type: boolean
+        default: false
+      wait:
+        type: string
+        default: 20m
+    # Reusable callers pass these explicitly; manual runs use repository secrets.
+    secrets:
+      R2_ACCESS_KEY_ID:
+        required: true
+      R2_SECRET_ACCESS_KEY:
+        required: true
+      R2_ENDPOINT:
+        required: true
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Verify and report without writing to R2
+        type: boolean
+        default: true
+      wait:
+        description: Publication wait duration (for example, 0s or 20m)
+        type: string
+        default: 20m
+
+permissions: {}
+
+env:
+  GOTOOLCHAIN: local
+  MIRROR_ORIGIN: https://downloadcontent.opensuse.org/repositories/home:/opentelemetry:/stable
+  MIRROR_FALLBACK_ORIGIN: https://download.opensuse.org/repositories/home:/opentelemetry:/stable
+  MIRROR_REPOS: debian,ubuntu,rpm
+  # The OBS project key; rotation requires updating this pin deliberately.
+  MIRROR_KEY_FINGERPRINT: C6DFE6964C4E7BCBE833B6B1CFF387008A1A27DA
+  MIRROR_SNAPSHOTS: "10"
+  # Forks can use their own test bucket and public domain.
+  R2_BUCKET: ${{ vars.R2_BUCKET || 'opentelemetry' }}
+  MIRROR_BASE_URL: ${{ vars.MIRROR_BASE_URL || 'https://packages.opentelemetry.io' }}
+
+jobs:
+  mirror:
+    if: github.repository == 'open-telemetry/opentelemetry-packaging'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    concurrency:
+      group: r2-mirror
+      cancel-in-progress: false
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          check-latest: false
+      - name: Verify and mirror the repositories
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          MIRROR_DRY_RUN: ${{ inputs.dry_run }}
+          MIRROR_WAIT: ${{ inputs.wait }}
+        run: go run ./cmd/repo-mirror

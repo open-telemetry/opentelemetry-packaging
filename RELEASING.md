@@ -100,6 +100,101 @@ Runs in forks always build in the sandbox, and pushes to a fork's `main` do not 
 It builds with the Go toolchain pinned in `.go-version`, which Renovate bumps in a PR of its own.
 That PR changes the `otel-config-check` binary the Python package ships, so expect the packages it is an input of to be released again after it merges.
 
+## Mirroring to R2
+
+The [mirror workflow](.github/workflows/mirror.yml) publishes the signed OBS `debian`, `ubuntu`, and `rpm` repositories to Cloudflare R2 after a successful stable release.
+It copies the original metadata and packages and generates `rpm/opentelemetry.repo` with both package and repository signature checks enabled.
+After publication, users can fetch the file at `https://packages.opentelemetry.io/rpm/opentelemetry.repo`, which redirects to the same path on the CDN.
+The `baseurl` and `gpgkey` entries inside the file also use `https://packages.opentelemetry.io`.
+GitHub Pages publishing and its install instructions remain separate until their retirement in phase 4.
+
+The workflow uses the repository secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_ENDPOINT`.
+The token needs Object Read & Write access to the mirror bucket only; no Cloudflare cache-management token is needed.
+Repository variables `R2_BUCKET` and `MIRROR_BASE_URL` override the upstream defaults `opentelemetry` and `https://packages.opentelemetry.io`, allowing a fork to use its own test bucket.
+The official-repository guard must be restored after any temporary relaxation for fork testing.
+
+### Dispatch and dry runs
+
+Dispatch a dry run after a manual OBS release, a publishing configuration change, a public-key renewal, or a failed mirror run.
+Dry runs perform signature and checksum verification, download new packages, and report uploads, metadata changes, retained unlisted packages, backups, and snapshot objects to prune.
+They make no bucket writes.
+
+```sh
+gh workflow run mirror.yml -f dry_run=true
+```
+
+After reviewing the run's log and summary, dispatch publication explicitly.
+The OBS workflow calls the same workflow with publication enabled automatically, only after every selected publish job succeeds.
+
+```sh
+gh workflow run mirror.yml -f dry_run=false
+```
+
+Automatic calls allow a 20-minute publication window for the download server to catch up.
+Every repository is tracked separately; one newly published repository does not end the wait for the others.
+The window can end without changes, which is a successful no-op when OBS skipped unchanged sources.
+Manual dispatch also defaults its `wait` input to `20m`.
+Set `wait` to `0s` to fetch the current published state immediately.
+
+### Failures and recovery
+
+A signature, checksum, or immutable-name check failure stops preparation before any bucket writes.
+Investigate a key-fingerprint failure against the OBS project key, and update the workflow pin only after confirming an intentional rotation.
+Extending the expiration of the existing OBS key keeps its fingerprint and does not require changing the pin.
+An actual key rotation requires coordinating the key change with package consumers.
+
+An immutable package conflict means OBS or another writer reused a published filename for different bytes, or an existing object's stored SHA256 metadata is missing.
+Do not delete or overwrite that package to force the sync through: package URLs are cached for 30 days.
+Release a new OBS package revision with a new filename, or investigate and restore the missing stored SHA256 only after independently verifying the existing object.
+
+A metadata precondition failure means another writer changed an object after the run read it.
+Re-run the workflow to plan against the latest state.
+An interrupted write can leave packages uploaded without metadata, or metadata temporarily inconsistent; retries safely reuse matching package objects and complete the metadata update.
+Backups are created only from internally consistent, signature-verified metadata, preserving earlier rollback points when repairing such an interruption.
+
+### Rollback
+
+Complete metadata backups live under `_snapshots/<UTC timestamp>/<repository>/`, with a `_complete` object written last.
+The mirror retains the 10 newest complete backups per changed repository and prunes older ones only after successful publication.
+Packages and old RPM index objects remain available, so restoring metadata does not require restoring packages.
+Do not overlap a manual restore with a mirror workflow run.
+
+Use an S3 client with the same bucket-scoped credentials and R2 endpoint to list snapshots.
+For the AWS CLI examples below, supply `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` through the environment and set `AWS_DEFAULT_REGION=auto`; do not put credential values in commands or shell history.
+`R2_BUCKET` and `R2_ENDPOINT` refer to the same configuration as the workflow.
+
+```sh
+aws s3 ls "s3://$R2_BUCKET/_snapshots/" --endpoint-url "$R2_ENDPOINT"
+```
+
+Choose a timestamp and repository, and download that prefix to a local directory.
+Confirm its `_complete` object exists, and verify its signatures against the trusted OBS key before restoring it.
+Do not restore an old key after a key rotation without coordinating client trust.
+
+```sh
+aws s3 cp "s3://$R2_BUCKET/_snapshots/$SNAPSHOT/$RESTORE_REPO/" "./mirror-rollback/$RESTORE_REPO/" --recursive --endpoint-url "$R2_ENDPOINT"
+```
+
+Restore only metadata, in the order below, stopping immediately if any copy fails.
+Never copy `_complete` into the live repository, and never run `sync --delete` against the bucket.
+The placeholder `$file` is each path from the appropriate ordered list, relative to the repository directory.
+
+| Repository | Ordered paths to copy |
+| --- | --- |
+| `debian`, `ubuntu` | `Release.key`, `Packages.gz`, `Packages`, `Release`, `Release.gpg`, `InRelease` |
+| `rpm` | `repodata/repomd.xml.key`, all backed-up `repodata/*.xml.gz`, `repodata/repomd.xml`, `repodata/repomd.xml.asc`, and `opentelemetry.repo` if present |
+
+```sh
+aws s3 cp "./mirror-rollback/$RESTORE_REPO/$file" "s3://$R2_BUCKET/$RESTORE_REPO/$file" --endpoint-url "$R2_ENDPOINT"
+```
+
+Metadata is cached at the edge for 5 minutes, so allow that interval for a rollback to reach clients.
+Immediately after either a publication or rollback, independently cached metadata can cause a transient apt hash mismatch or dnf metadata-signature error; retry after the cache expires.
+No package objects are replaced during either operation.
+
+The [mirror library documentation](pkg/mirror/README.md) lists every configuration variable and flag for local runs.
+Runtime credentials are always supplied through the environment.
+
 ## One-time GitHub Pages setup
 
 Deploying only pushes the `gh-pages` branch; serving it requires GitHub Pages to be enabled once in the repository settings ("Deploy from a branch", branch `gh-pages`, path `/`).
