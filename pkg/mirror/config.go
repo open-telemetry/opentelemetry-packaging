@@ -16,7 +16,8 @@ import (
 
 // Config holds environment and command-line settings. Values remain strings
 // until validation so flags can override invalid environment values.
-// AccessKeyID and SecretAccessKey are supplied only through the environment.
+// AccessKeyID, SecretAccessKey, and the OBS credentials are supplied only
+// through the environment.
 type Config struct {
 	S3StoreConfig
 	Origin         string
@@ -27,6 +28,9 @@ type Config struct {
 	Snapshots      string
 	DryRun         string
 	Wait           string
+	OBSProject     string
+	OBSUsername    string
+	OBSPassword    string
 }
 
 // ConfigFromEnv reads mirror settings without validating them or doing I/O
@@ -45,6 +49,9 @@ func ConfigFromEnv() *Config {
 		Snapshots:       os.Getenv("MIRROR_SNAPSHOTS"),
 		DryRun:          os.Getenv("MIRROR_DRY_RUN"),
 		Wait:            os.Getenv("MIRROR_WAIT"),
+		OBSProject:      os.Getenv("MIRROR_OBS_PROJECT"),
+		OBSUsername:     os.Getenv("OBS_USERNAME"),
+		OBSPassword:     os.Getenv("OBS_PASSWORD"),
 	}
 }
 
@@ -63,6 +70,7 @@ func MountConfigFlags(c *Config, fs *flag.FlagSet) {
 	fs.StringVar(&c.Repositories, "repos", c.Repositories, "Comma-separated repositories; rpm uses RPM, others use flat DEB (MIRROR_REPOS)")
 	fs.StringVar(&c.Snapshots, "snapshots", c.Snapshots, "Number of metadata snapshots per repository (MIRROR_SNAPSHOTS)")
 	fs.StringVar(&c.Wait, "wait", c.Wait, "Publication wait duration; off when unset (MIRROR_WAIT)")
+	fs.StringVar(&c.OBSProject, "obs-project", c.OBSProject, "OBS project the origin serves, checked during a publication wait (MIRROR_OBS_PROJECT)")
 	fs.BoolFunc("dry-run", "Verify and report without bucket writes (MIRROR_DRY_RUN)", func(value string) error {
 		c.DryRun = value
 		return nil
@@ -87,6 +95,12 @@ func (c Config) Validate() error {
 	requireSetting("R2_BUCKET (-bucket)", c.Bucket)
 	requireSetting("R2_ACCESS_KEY_ID", c.AccessKeyID)
 	requireSetting("R2_SECRET_ACCESS_KEY", c.SecretAccessKey)
+	// Only a publication wait asks OBS whether the origin has published.
+	if wait, err := time.ParseDuration(cmp.Or(c.Wait, "0s")); err == nil && wait > 0 {
+		requireSetting("MIRROR_OBS_PROJECT (-obs-project)", c.OBSProject)
+		requireSetting("OBS_USERNAME", c.OBSUsername)
+		requireSetting("OBS_PASSWORD", c.OBSPassword)
+	}
 	if len(missing) != 0 {
 		return fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))
 	}

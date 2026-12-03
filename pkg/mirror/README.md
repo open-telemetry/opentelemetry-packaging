@@ -7,6 +7,7 @@ The only generated repository file is `rpm/opentelemetry.repo`, which points at 
 ## Configuration
 
 Every setting below is required, except `MIRROR_DRY_RUN` and `MIRROR_WAIT`.
+The OBS settings are required only when `MIRROR_WAIT` is longer than zero.
 Flags override environment variables, including an explicitly false `-dry-run=false`.
 Credential values have no corresponding flags.
 
@@ -24,6 +25,9 @@ Configuration values remain strings until validation so an explicit flag can rep
 | `MIRROR_SNAPSHOTS` | `-snapshots` | Positive number of complete metadata backups to retain per repository. |
 | `MIRROR_DRY_RUN` | `-dry-run` | Verify and report without bucket writes; false when unset. |
 | `MIRROR_WAIT` | `-wait` | Bounded publication wait, as a Go duration; zero when unset. |
+| `MIRROR_OBS_PROJECT` | `-obs-project` | OBS project the origin serves, whose repository states end the publication wait. |
+| `OBS_USERNAME` | None. | OBS account used to read the repository states, supplied through the environment. |
+| `OBS_PASSWORD` | None. | Password of that OBS account, supplied through the environment. |
 | `R2_ENDPOINT` | `-endpoint` | Account S3 endpoint, without the bucket or a path. |
 | `R2_BUCKET` | `-bucket` | Target bucket. |
 | `R2_ACCESS_KEY_ID` | None. | Bucket-scoped access key, supplied through the environment. |
@@ -49,10 +53,9 @@ Metadata follows in key, index, and signed-entry-point order, guarded by the ETa
 An interrupted package upload is reused only when its stored hash and size match; a metadata conflict stops the run for a new plan.
 The release runbook documents [recovery and rollback](../../RELEASING.md#mirroring-to-r2).
 
-The publication wait tracks every repository against its original bucket entry point.
-It ends early only once every configured repository differs, allowing asynchronous OBS publication to catch up.
-At the end of the window, unchanged repositories are allowed, provided the origin was fully verified.
-Origin failures that persist through the window remain errors, and verification failures never authorize writes.
+The publication wait polls the OBS API for the state of every repository and architecture of `MIRROR_OBS_PROJECT`.
+The origin is fetched once, after all configured repositories are published and none is marked dirty.
+A window that ends while OBS is still publishing fails the run before any fetch, and verification failures never authorize writes.
 
 ## Tests
 

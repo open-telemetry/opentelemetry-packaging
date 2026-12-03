@@ -39,6 +39,9 @@ func setConfigEnv(t *testing.T) {
 	}
 	t.Setenv("MIRROR_DRY_RUN", "")
 	t.Setenv("MIRROR_WAIT", "")
+	t.Setenv("MIRROR_OBS_PROJECT", "home:example:stable")
+	t.Setenv("OBS_USERNAME", "test-obs-user")
+	t.Setenv("OBS_PASSWORD", "test-obs-password")
 	t.Setenv("GITHUB_STEP_SUMMARY", "")
 }
 
@@ -120,6 +123,26 @@ func TestConfigReportsAllMissingSettings(t *testing.T) {
 	}
 	require.NotContains(t, err.Error(), "MIRROR_DRY_RUN")
 	require.NotContains(t, err.Error(), "MIRROR_WAIT")
+	require.NotContains(t, err.Error(), "OBS_")
+}
+
+// TestConfigWaitRequiresOBSSettings checks that only a publication wait requires the OBS project and credentials.
+func TestConfigWaitRequiresOBSSettings(t *testing.T) {
+	setConfigEnv(t)
+	for _, key := range []string{"MIRROR_OBS_PROJECT", "OBS_USERNAME", "OBS_PASSWORD"} {
+		t.Setenv(key, "")
+	}
+	_, err := parseTestConfig(nil, io.Discard)
+	require.NoError(t, err)
+	t.Setenv("MIRROR_WAIT", "20m")
+	_, err = parseTestConfig(nil, io.Discard)
+	require.Error(t, err)
+	for _, key := range []string{"MIRROR_OBS_PROJECT", "OBS_USERNAME", "OBS_PASSWORD"} {
+		require.ErrorContains(t, err, key)
+	}
+	c, err := parseTestConfig([]string{"-wait", "0s"}, io.Discard)
+	require.NoError(t, err)
+	require.Empty(t, c.OBSProject)
 }
 
 // TestConfigRejectsInvalidValues rejects invalid flag values, unsupported credential flags, and positional arguments.
@@ -141,7 +164,7 @@ func TestConfigHelpDoesNotRevealSecrets(t *testing.T) {
 	var help bytes.Buffer
 	_, err := parseTestConfig([]string{"-h"}, &help)
 	require.ErrorIs(t, err, flag.ErrHelp)
-	for _, key := range []string{"R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"} {
+	for _, key := range []string{"R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "OBS_USERNAME", "OBS_PASSWORD"} {
 		require.NotContains(t, help.String(), os.Getenv(key))
 	}
 	t.Setenv("R2_ACCESS_KEY_ID", "")

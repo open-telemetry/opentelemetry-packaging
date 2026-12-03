@@ -48,6 +48,7 @@ Releasing is repeated, because releasing a revision twice copies the same binari
 | Commit                | `POST /source/<project>/<package>?cmd=commitfilelist`                            |
 | Upload a missing file | `PUT /source/<project>/<package>/<file>?rev=repository`                          |
 | Build status          | `GET /build/<project>/_result?package=<package>`                                 |
+| Repository states     | `GET /build/<project>/_result?view=summary`                                      |
 | Last finished job     | `GET /build/<project>/<repository>/<arch>/_jobhistory?package=<package>&limit=1` |
 | Release               | `POST /source/<project>/<package>?cmd=release`                                   |
 

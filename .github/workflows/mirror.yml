@@ -20,6 +20,10 @@ on:
         required: true
       R2_ENDPOINT:
         required: true
+      OBS_USERNAME:
+        required: true
+      OBS_PASSWORD:
+        required: true
   workflow_dispatch:
     inputs:
       dry_run:
@@ -38,6 +42,8 @@ env:
   MIRROR_ORIGIN: https://downloadcontent.opensuse.org/repositories/home:/opentelemetry:/stable
   MIRROR_FALLBACK_ORIGIN: https://download.opensuse.org/repositories/home:/opentelemetry:/stable
   MIRROR_REPOS: debian,ubuntu,rpm
+  # The wait asks OBS whether this project has published every repository.
+  MIRROR_OBS_PROJECT: home:opentelemetry:stable
   # The OBS project key; rotation requires updating this pin deliberately.
   MIRROR_KEY_FINGERPRINT: C6DFE6964C4E7BCBE833B6B1CFF387008A1A27DA
   MIRROR_SNAPSHOTS: "10"
@@ -68,6 +74,8 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          OBS_USERNAME: ${{ secrets.OBS_USERNAME }}
+          OBS_PASSWORD: ${{ secrets.OBS_PASSWORD }}
           MIRROR_DRY_RUN: ${{ inputs.dry_run }}
           MIRROR_WAIT: ${{ inputs.wait }}
         run: go run ./cmd/repo-mirror

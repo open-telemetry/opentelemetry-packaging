@@ -22,8 +22,9 @@ var rpmRepoTemplateSource string
 
 var rpmRepoTemplate = template.Must(template.New(rpmRepoFilename).Parse(rpmRepoTemplateSource))
 
-// SyncOptions configures one complete sync. Wait is a bounded publication
-// window, not a requirement that a release must have changed every repository.
+// SyncOptions configures one complete sync. Wait bounds how long Publication
+// may report unpublished repositories before the origin is fetched; a zero Wait
+// fetches the origin's current state without asking Publication.
 type SyncOptions struct {
 	Repositories []string
 	BaseURL      string
@@ -31,6 +32,7 @@ type SyncOptions struct {
 	DryRun       bool
 	Wait         time.Duration
 	PollInterval time.Duration
+	Publication  PublicationState
 	Logf         func(format string, args ...any)
 }
 
@@ -60,6 +62,9 @@ func Sync(ctx context.Context, source *Source, store Store, options SyncOptions)
 	if options.Snapshots < 1 || options.Wait < 0 || options.PollInterval < 0 {
 		return nil, errors.New("snapshot retention must be positive and wait intervals nonnegative")
 	}
+	if options.Wait > 0 && options.Publication == nil {
+		return nil, errors.New("a publication wait requires the origin's publication state")
+	}
 	repoFile, err := RepoFile(options.BaseURL)
 	if err != nil {
 		return nil, err
@@ -75,9 +80,20 @@ func Sync(ctx context.Context, source *Source, store Store, options SyncOptions)
 		}
 		seen[repo] = struct{}{}
 	}
-	snapshots, err := source.waitForPublication(ctx, store, options)
-	if err != nil {
+	if err := waitForPublication(ctx, options); err != nil {
 		return nil, err
+	}
+	var snapshots []*Snapshot
+	for _, repo := range options.Repositories {
+		fetch := source.FetchDEB
+		if repo == "rpm" {
+			fetch = source.FetchRPM
+		}
+		snapshot, err := fetch(ctx, repo)
+		if err != nil {
+			return nil, err
+		}
+		snapshots = append(snapshots, snapshot)
 	}
 	for _, snapshot := range snapshots {
 		if snapshot.Repository == "rpm" {
@@ -142,89 +158,41 @@ func RepoFile(baseURL string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func entryPoint(repo string) string {
-	if repo == "rpm" {
-		return "repodata/repomd.xml"
-	}
-	return "InRelease"
-}
-
-func (s *Source) waitForPublication(ctx context.Context, store ObjectReader, options SyncOptions) ([]*Snapshot, error) {
-	baseline := make(map[string][]byte)
-	if options.Wait > 0 {
-		for _, repo := range options.Repositories {
-			object, err := store.Get(ctx, repo+"/"+entryPoint(repo))
-			if err != nil && !errors.Is(err, ErrObjectNotFound) {
-				return nil, err
-			}
-			baseline[repo] = object.Data
-		}
+// waitForPublication polls the origin's publication state until every
+// configured repository is published, so a sync never mirrors a release that
+// is still partway through publication.
+func waitForPublication(ctx context.Context, options SyncOptions) error {
+	if options.Wait == 0 {
+		return nil
 	}
 	interval := options.PollInterval
 	if interval == 0 {
 		interval = 30 * time.Second
 	}
 	deadline := time.Now().Add(options.Wait)
-	var latest []*Snapshot
-	var lastErr error
 	for {
-		fetchCtx := ctx
-		cancel := func() {}
-		if options.Wait > 0 {
-			fetchCtx, cancel = context.WithDeadline(ctx, deadline)
+		// The last poll is not cut short by the deadline, so the window
+		// always ends with a definite answer rather than a cancelled request.
+		pending, err := options.Publication.Unpublished(ctx, options.Repositories)
+		if err != nil {
+			return err
 		}
-		var snapshots []*Snapshot
-		lastErr = nil
-		allChanged := true
-		for _, repo := range options.Repositories {
-			fetch := s.FetchDEB
-			if repo == "rpm" {
-				fetch = s.FetchRPM
-			}
-			snapshot, err := fetch(fetchCtx, repo)
-			if err != nil {
-				lastErr = err
-				break
-			}
-			if bytes.Equal(snapshot.Metadata[entryPoint(repo)], baseline[repo]) {
-				allChanged = false
-			}
-			snapshots = append(snapshots, snapshot)
-		}
-		cancel()
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if lastErr == nil {
-			latest = snapshots
-			if options.Wait == 0 || allChanged {
-				return latest, nil
-			}
-		} else if options.Wait == 0 || (!errors.Is(lastErr, ErrOriginNotReady) && !errors.Is(lastErr, errInconsistent) && !errors.Is(lastErr, context.DeadlineExceeded)) {
-			return nil, lastErr
+		if len(pending) == 0 {
+			return nil
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			if lastErr != nil {
-				return nil, fmt.Errorf("origin not verified before publication wait expired: %w", lastErr)
-			}
-			return latest, nil
+			return fmt.Errorf("origin did not finish publishing within %s: %s", options.Wait, strings.Join(pending, ", "))
 		}
 		if options.Logf != nil {
-			options.Logf("waiting for all configured repositories to publish (%s remaining)", remaining.Round(time.Second))
+			options.Logf("waiting for the origin to publish %s (%s remaining)", strings.Join(pending, ", "), remaining.Round(time.Second))
 		}
 		timer := time.NewTimer(min(interval, remaining))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, ctx.Err()
+			return ctx.Err()
 		case <-timer.C:
-		}
-		if time.Until(deadline) <= 0 {
-			if lastErr != nil {
-				return nil, fmt.Errorf("origin not verified before publication wait expired: %w", lastErr)
-			}
-			return latest, nil
 		}
 	}
 }

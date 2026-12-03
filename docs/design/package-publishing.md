@@ -272,9 +272,10 @@ Packages, unlisted package versions, and old content-addressed RPM indexes are n
 ### Trigger and recovery
 
 The OBS workflow calls the mirror only after all selected publish jobs succeed and a release to `:stable` was requested.
-The mirror waits up to 20 minutes for publication lag, ending the wait early only when every configured repository's signed entry point differs from its starting value in the bucket.
-If some repositories remain unchanged, the latest fully verified set is synchronized after the window; a release that changed nothing succeeds without writes.
-Origin errors persisting through the window fail the run.
+OBS publishes each repository on its own after a release, and the download server cannot tell a finished publication from one in progress.
+The mirror therefore asks the OBS API for the state of every repository and architecture of `home:opentelemetry:stable`, and fetches the origin only once all are published and none is marked dirty.
+It waits up to 20 minutes, and fails without bucket writes if OBS is still publishing when the window ends; a release that changed nothing finds the repositories published at once and succeeds without writes.
+OBS can take a moment to mark a repository dirty after a release, so a run that starts in that moment mirrors the previous state, and the next run mirrors the rest.
 
 Manual dispatch covers direct OBS releases, project configuration changes, key renewals, and recovery.
 It defaults to a dry run; calls from the OBS workflow default to publishing.

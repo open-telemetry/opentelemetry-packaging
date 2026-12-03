@@ -3,7 +3,11 @@
 
 package mirror
 
-import "context"
+import (
+	"context"
+
+	"github.com/open-telemetry/opentelemetry-packaging/packaging/obs"
+)
 
 // Run validates the supplied config and synchronizes the repositories.
 // The caller supplies progress logging and handles the returned summary.
@@ -25,5 +29,10 @@ func Run(ctx context.Context, config Config, logf func(string, ...any)) (*Result
 	}
 	source.Logf = logf
 	options.Logf = logf
+	if options.Wait > 0 {
+		client := obs.NewClient(obs.DefaultAPIURL, config.OBSUsername, config.OBSPassword)
+		client.Logf = logf
+		options.Publication = &OBSPublicationState{Client: client, Project: config.OBSProject}
+	}
 	return Sync(ctx, source, store, options)
 }

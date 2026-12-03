@@ -108,7 +108,7 @@ After publication, users can fetch the file at `https://packages.opentelemetry.i
 The `baseurl` and `gpgkey` entries inside the file also use `https://packages.opentelemetry.io`.
 GitHub Pages publishing and its install instructions remain separate until their retirement in phase 4.
 
-The workflow uses the repository secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_ENDPOINT`.
+The workflow uses the repository secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_ENDPOINT`, and the `OBS_USERNAME` and `OBS_PASSWORD` that the OBS workflow already uses.
 The token needs Object Read & Write access to the mirror bucket only; no Cloudflare cache-management token is needed.
 Repository variables `R2_BUCKET` and `MIRROR_BASE_URL` override the upstream defaults `opentelemetry` and `https://packages.opentelemetry.io`, allowing a fork to use its own test bucket.
 The official-repository guard must be restored after any temporary relaxation for fork testing.
@@ -130,11 +130,13 @@ The OBS workflow calls the same workflow with publication enabled automatically,
 gh workflow run mirror.yml -f dry_run=false
 ```
 
-Automatic calls allow a 20-minute publication window for the download server to catch up.
-Every repository is tracked separately; one newly published repository does not end the wait for the others.
-The window can end without changes, which is a successful no-op when OBS skipped unchanged sources.
+Automatic calls allow a 20-minute publication window.
+During it, the mirror asks the OBS API for the state of every `home:opentelemetry:stable` repository and architecture, and fetches the origin only once all are published and none is marked dirty.
+A release that skipped unchanged sources finds them published at once and ends as a successful no-op.
+If OBS is still publishing when the window ends, the run fails without bucket writes; dispatch the mirror again once OBS has finished.
+
 Manual dispatch also defaults its `wait` input to `20m`.
-Set `wait` to `0s` to fetch the current published state immediately.
+Set `wait` to `0s` to fetch the current published state immediately, without asking OBS.
 
 ### Failures and recovery
 
