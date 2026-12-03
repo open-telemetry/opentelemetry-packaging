@@ -167,17 +167,18 @@ func storeError(operation, key string, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok {
-		switch response.HTTPStatusCode() {
-		case 404:
-			return fmt.Errorf("%s %s: %w", operation, key, ErrObjectNotFound)
-		case 412:
-			return fmt.Errorf("%s %s: %w", operation, key, ErrPrecondition)
-		}
-	}
 	code := "request failed"
 	if api, ok := errors.AsType[smithy.APIError](err); ok {
 		code = api.ErrorCode()
+	}
+	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok {
+		switch {
+		// A missing bucket is also a 404, and must not look like an empty one.
+		case response.HTTPStatusCode() == 404 && code != "NoSuchBucket":
+			return fmt.Errorf("%s %s: %w", operation, key, ErrObjectNotFound)
+		case response.HTTPStatusCode() == 412:
+			return fmt.Errorf("%s %s: %w", operation, key, ErrPrecondition)
+		}
 	}
 	return fmt.Errorf("R2 %s %s: %s", operation, key, code)
 }

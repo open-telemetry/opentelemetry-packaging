@@ -145,6 +145,22 @@ func TestS3ConditionalMetadataAndErrors(t *testing.T) {
 	require.Error(t, store.Put(t.Context(), "debian/Packages", strings.NewReader("metadata"), PutOptions{IfMatch: "old", IfAbsent: true}))
 }
 
+// TestS3MissingBucketIsNotEmpty checks that reading from a bucket that does not exist fails rather than reporting absent objects.
+func TestS3MissingBucketIsNotEmpty(t *testing.T) {
+	server := httptest.NewServer(gofakes3.New(s3mem.New()).Server())
+	t.Cleanup(server.Close)
+	store, err := NewS3Store(S3StoreConfig{
+		Endpoint:        server.URL,
+		Bucket:          "missing-bucket",
+		AccessKeyID:     "test-access-key",
+		SecretAccessKey: "test-secret-key",
+	})
+	require.NoError(t, err)
+	_, err = store.Get(t.Context(), "debian/InRelease")
+	require.ErrorContains(t, err, "NoSuchBucket")
+	require.NotErrorIs(t, err, ErrObjectNotFound)
+}
+
 // TestS3ErrorRedaction checks that SDK API error messages do not expose endpoint details and cancellation remains identifiable.
 func TestS3ErrorRedaction(t *testing.T) {
 	err := storeError("put", "debian/Packages", &smithy.GenericAPIError{
