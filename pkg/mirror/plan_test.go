@@ -4,6 +4,7 @@
 package mirror
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -423,4 +425,37 @@ func TestPrepareCancellationDuringDownload(t *testing.T) {
 	entries, err := os.ReadDir(parent)
 	require.NoError(t, err)
 	require.Empty(t, entries)
+}
+
+// TestPrepareRejectsOlderOrigin checks that a validly signed but older origin snapshot cannot replace newer bucket metadata.
+func TestPrepareRejectsOlderOrigin(t *testing.T) {
+	older, newer := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	stamp := func(snapshot *Snapshot, when time.Time) {
+		if snapshot.PackageExtension == ".rpm" {
+			revision := fmt.Sprintf("<revision>%d</revision><data", when.Unix())
+			snapshot.Metadata["repodata/repomd.xml"] = bytes.Replace(snapshot.Metadata["repodata/repomd.xml"], []byte("<data"), []byte(revision), 1)
+			return
+		}
+		// OBS writes an asctime date without a zone.
+		snapshot.Metadata["Release"] = append([]byte("Date: "+when.Format(time.ANSIC)+"\n"), snapshot.Metadata["Release"]...)
+	}
+	for _, repo := range []string{"debian", "rpm"} {
+		t.Run(repo, func(t *testing.T) {
+			mirrored := planSnapshot(t, repo, planPackage(repo, "2", "new"))
+			stamp(mirrored, newer)
+			bucket := bucketForSnapshots(mirrored)
+			origin := planSnapshot(t, repo, planPackage(repo, "1", "old"))
+			stamp(origin, older)
+			source := sourceForTest(t, "https://origin.example.org", "https://origin.example.org")
+			_, err := source.Prepare(t.Context(), bucket, []*Snapshot{origin}, t.TempDir())
+			require.ErrorContains(t, err, "older than the mirror's")
+
+			// The same metadata generated later is an ordinary update.
+			origin = planSnapshot(t, repo, planPackage(repo, "2", "new"))
+			stamp(origin, newer.Add(time.Hour))
+			plan, err := source.Prepare(t.Context(), bucket, []*Snapshot{origin}, t.TempDir())
+			require.NoError(t, err)
+			require.NoError(t, plan.Close())
+		})
+	}
 }

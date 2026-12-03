@@ -45,6 +45,7 @@ MIRROR_DRY_RUN=true go run ./cmd/repo-mirror
 
 The tool verifies the pinned key, signatures, metadata checksums, and each new package's SHA256 and size before writing to R2.
 Unchanged package entries require no request to the bucket's package objects, and same-name content changes fail.
+Origin metadata generated before the bucket's, by the Release `Date` or the repomd.xml `revision`, also fails, so a lagging fallback server cannot roll the mirror back.
 New packages stream into a private temporary directory, which is removed on completion or failure.
 Dry runs follow the same verification and download path as publication.
 

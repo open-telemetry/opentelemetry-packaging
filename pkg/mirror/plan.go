@@ -7,13 +7,18 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
+
+	"pault.ag/go/debian/control"
 )
 
 // ErrObjectNotFound is returned by ObjectReader.Get for an absent bucket key.
@@ -125,6 +130,9 @@ func (s *Source) Prepare(ctx context.Context, bucket ObjectReader, snapshots []*
 		if err != nil {
 			return nil, fmt.Errorf("reading current %s metadata: %w", repo, err)
 		}
+		if err := checkNotOlder(snapshot, current); err != nil {
+			return nil, fmt.Errorf("%s: %w", repo, err)
+		}
 		entry := RepositoryPlan{Snapshot: snapshot, Current: current}
 		for _, name := range slices.Sorted(maps.Keys(snapshot.Packages)) {
 			pkg := snapshot.Packages[name]
@@ -181,4 +189,58 @@ func (s *Source) Prepare(ctx context.Context, bucket ObjectReader, snapshots []*
 		}
 	}
 	return plan, nil
+}
+
+// checkNotOlder rejects an origin snapshot generated before the bucket's
+// current metadata. A fallback server can serve a validly signed but older set,
+// which would otherwise replace newer metadata as an ordinary change. When
+// either side records no generation time, there is nothing to compare.
+func checkNotOlder(snapshot *Snapshot, current map[string]Object) error {
+	origin, ok := metadataTime(snapshot.PackageExtension, func(name string) []byte { return snapshot.Metadata[name] })
+	if !ok {
+		return nil
+	}
+	mirrored, ok := metadataTime(snapshot.PackageExtension, func(name string) []byte { return current[name].Data })
+	if !ok || !origin.Before(mirrored) {
+		return nil
+	}
+	return fmt.Errorf("origin metadata from %s is older than the mirror's from %s", origin.UTC().Format(time.RFC3339), mirrored.UTC().Format(time.RFC3339))
+}
+
+// releaseDateLayouts are Debian's RFC 2822 date and the asctime date in OBS
+// Release files, which carries no zone and is in UTC.
+var releaseDateLayouts = []string{time.RFC1123Z, time.RFC1123, time.ANSIC}
+
+// metadataTime returns when a repository's metadata was generated: the Release
+// Date of a DEB repository, or the repomd.xml revision of an RPM repository,
+// which OBS and createrepo set to a Unix timestamp.
+func metadataTime(extension string, data func(string) []byte) (time.Time, bool) {
+	if extension == ".rpm" {
+		var index struct {
+			Revision string `xml:"revision"`
+		}
+		if xml.Unmarshal(data("repodata/repomd.xml"), &index) != nil {
+			return time.Time{}, false
+		}
+		seconds, err := strconv.ParseInt(strings.TrimSpace(index.Revision), 10, 64)
+		if err != nil {
+			return time.Time{}, false
+		}
+		return time.Unix(seconds, 0), true
+	}
+	paragraphs, err := control.NewParagraphReader(bytes.NewReader(data("Release")), nil)
+	if err != nil {
+		return time.Time{}, false
+	}
+	paragraph, err := paragraphs.Next()
+	if err != nil {
+		return time.Time{}, false
+	}
+	date := strings.TrimSpace(paragraph.Values["Date"])
+	for _, layout := range releaseDateLayouts {
+		if parsed, err := time.Parse(layout, date); err == nil {
+			return parsed, true
+		}
+	}
+	return time.Time{}, false
 }

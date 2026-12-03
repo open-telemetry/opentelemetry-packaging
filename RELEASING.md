@@ -149,6 +149,9 @@ An immutable package conflict means OBS or another writer reused a published fil
 Do not delete or overwrite that package to force the sync through: package URLs are cached for 30 days.
 Release a new OBS package revision with a new filename, or investigate and restore the missing stored SHA256 only after independently verifying the existing object.
 
+An "older than the mirror's" failure means the origin served signed metadata generated before the metadata the bucket already holds, usually from a lagging fallback server.
+Nothing is written; re-run the workflow once the origin serves current metadata again.
+
 A metadata precondition failure means another writer changed an object after the run read it.
 Re-run the workflow to plan against the latest state.
 An interrupted write can leave packages uploaded without metadata, or metadata temporarily inconsistent; retries safely reuse matching package objects and complete the metadata update.
