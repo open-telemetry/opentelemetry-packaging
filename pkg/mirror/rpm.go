@@ -57,12 +57,46 @@ func (s *Source) fetchRPM(ctx context.Context, repo string) (*Snapshot, error) {
 	if err := verifyDetached(keys, metadata["repodata/repomd.xml"], metadata["repodata/repomd.xml.asc"]); err != nil {
 		return nil, fmt.Errorf("%w: repomd.xml: %w", errInconsistent, err)
 	}
-	var index rpmIndex
-	if err := xml.Unmarshal(metadata["repodata/repomd.xml"], &index); err != nil {
-		return nil, fmt.Errorf("parsing repomd.xml: %w", err)
+	index, err := parseRPMIndex(metadata["repodata/repomd.xml"])
+	if err != nil {
+		return nil, err
 	}
 	var primary []byte
-	for _, item := range index.Data {
+	for _, item := range index {
+		data, err := s.fetch(ctx, repo, item.Location.Href, func(data []byte) error {
+			return checksum(data, *item.Size, item.Checksum.Value)
+		})
+		if err != nil {
+			return nil, err
+		}
+		metadata[item.Location.Href] = data
+		if item.Type == "primary" {
+			primary = data
+		}
+	}
+	packages, err := parseRPMPackagesFromPrimaryXMLGzip(primary)
+	if err != nil {
+		return nil, err
+	}
+	return &Snapshot{
+		Repository:       repo,
+		PackageExtension: ".rpm",
+		Metadata:         metadata,
+		Packages:         packages,
+	}, nil
+}
+
+// parseRPMIndex is shared by the origin reader and the sync planner, which
+// follows the bucket's current repomd.xml to find its previous package index.
+func parseRPMIndex(data []byte) ([]rpmData, error) {
+	var index rpmIndex
+	if err := xml.Unmarshal(data, &index); err != nil {
+		return nil, fmt.Errorf("parsing repomd.xml: %w", err)
+	}
+	names := make(map[string]struct{})
+	primaries := 0
+	for i := range index.Data {
+		item := &index.Data[i]
 		name := item.Location.Href
 		if err := validPath(name); err != nil {
 			return nil, err
@@ -70,9 +104,10 @@ func (s *Source) fetchRPM(ctx context.Context, repo string) (*Snapshot, error) {
 		if !strings.HasPrefix(name, "repodata/") || item.Location.Base != "" || !strings.HasSuffix(name, ".xml.gz") {
 			return nil, fmt.Errorf("unsupported metadata location %q", name)
 		}
-		if _, exists := metadata[name]; exists {
+		if _, exists := names[name]; exists {
 			return nil, fmt.Errorf("duplicate metadata path %q", name)
 		}
+		names[name] = struct{}{}
 		if item.Checksum.Type != "sha256" || item.Size == nil || *item.Size < 0 {
 			return nil, fmt.Errorf("%s: SHA256 checksum and size are required", name)
 		}
@@ -80,31 +115,19 @@ func (s *Source) fetchRPM(ctx context.Context, repo string) (*Snapshot, error) {
 		if err != nil {
 			return nil, err
 		}
-		data, err := s.fetch(ctx, repo, name, func(data []byte) error {
-			return checksum(data, *item.Size, digest)
-		})
-		if err != nil {
-			return nil, err
-		}
-		metadata[name] = data
+		item.Checksum.Value = digest
 		if item.Type == "primary" {
-			if primary != nil {
-				return nil, errNoPrimary
-			}
-			primary = data
+			primaries++
 		}
 	}
-	if primary == nil {
+	if primaries != 1 {
 		return nil, errNoPrimary
 	}
-	packages, err := rpmPackages(primary)
-	if err != nil {
-		return nil, err
-	}
-	return &Snapshot{Repository: repo, Metadata: metadata, Packages: packages}, nil
+	return index.Data, nil
 }
 
-func rpmPackages(data []byte) (map[string]Package, error) {
+// parseRPMPackagesFromPrimaryXMLGzip reads the gzip-compressed primary.xml inventory.
+func parseRPMPackagesFromPrimaryXMLGzip(data []byte) (map[string]Package, error) {
 	plain, err := gunzip(data)
 	if err != nil {
 		return nil, fmt.Errorf("primary.xml.gz: %w", err)

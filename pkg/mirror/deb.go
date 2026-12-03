@@ -78,7 +78,12 @@ func (s *Source) fetchDEB(ctx context.Context, repo string) (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Snapshot{Repository: repo, Metadata: metadata, Packages: packages}, nil
+	return &Snapshot{
+		Repository:       repo,
+		PackageExtension: ".deb",
+		Metadata:         metadata,
+		Packages:         packages,
+	}, nil
 }
 
 func releaseHashes(data []byte) (map[string]Package, error) {

@@ -47,9 +47,34 @@ func serveFiles(t *testing.T, files map[string][]byte) *httptest.Server {
 	return server
 }
 
+// TestSourceFallback checks that the fallback origin is used after HTTP or checksum failures and skipped after a successful primary fetch.
 func TestSourceFallback(t *testing.T) {
-	for _, mode := range []string{"success", "http failure", "checksum failure"} {
-		t.Run(mode, func(t *testing.T) {
+	tests := []struct {
+		name              string
+		status            int
+		body              string
+		wantFallbackCalls int
+	}{
+		{
+			name:              "success",
+			status:            http.StatusOK,
+			body:              "valid",
+			wantFallbackCalls: 0,
+		},
+		{
+			name:              "HTTP failure",
+			status:            http.StatusNotFound,
+			wantFallbackCalls: 1,
+		},
+		{
+			name:              "checksum failure",
+			status:            http.StatusOK,
+			body:              "stale",
+			wantFallbackCalls: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			fallbackCalls := 0
 			fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				fallbackCalls++
@@ -59,14 +84,8 @@ func TestSourceFallback(t *testing.T) {
 			t.Cleanup(fallback.Close)
 			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "identity", r.Header.Get("Accept-Encoding"))
-				switch mode {
-				case "success":
-					fmt.Fprint(w, "valid")
-				case "http failure":
-					w.WriteHeader(http.StatusNotFound)
-				case "checksum failure":
-					fmt.Fprint(w, "stale")
-				}
+				w.WriteHeader(tt.status)
+				fmt.Fprint(w, tt.body)
 			}))
 			t.Cleanup(origin.Close)
 			s := sourceForTest(t, origin.URL+"/base", fallback.URL+"/base")
@@ -78,23 +97,57 @@ func TestSourceFallback(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.Equal(t, "valid", string(body))
-			if mode == "success" {
-				require.Zero(t, fallbackCalls)
-			} else {
-				require.Equal(t, 1, fallbackCalls)
-			}
+			require.Equal(t, tt.wantFallbackCalls, fallbackCalls)
 		})
 	}
 }
 
+// TestSourceRetries checks retryable HTTP responses and immediate failure on a forbidden response.
 func TestSourceRetries(t *testing.T) {
-	for _, status := range []int{404, 408, 429, 500, 503, 403} {
-		t.Run(fmt.Sprint(status), func(t *testing.T) {
+	tests := []struct {
+		status    int
+		wantCalls int
+		wantBody  string
+		wantError bool
+	}{
+		{
+			status:    404,
+			wantCalls: 2,
+			wantBody:  "ready",
+		},
+		{
+			status:    408,
+			wantCalls: 2,
+			wantBody:  "ready",
+		},
+		{
+			status:    429,
+			wantCalls: 2,
+			wantBody:  "ready",
+		},
+		{
+			status:    500,
+			wantCalls: 2,
+			wantBody:  "ready",
+		},
+		{
+			status:    503,
+			wantCalls: 2,
+			wantBody:  "ready",
+		},
+		{
+			status:    403,
+			wantCalls: 1,
+			wantError: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprint(tt.status), func(t *testing.T) {
 			calls := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				if calls == 1 {
-					w.WriteHeader(status)
+					w.WriteHeader(tt.status)
 					return
 				}
 				fmt.Fprint(w, "ready")
@@ -103,18 +156,17 @@ func TestSourceRetries(t *testing.T) {
 			s := sourceForTest(t, server.URL, server.URL)
 			s.Retries = 1
 			data, err := s.fetch(t.Context(), "rpm", "repodata/repomd.xml", nil)
-			if status == 403 {
-				require.ErrorContains(t, err, "403")
-				require.Equal(t, 1, calls)
-			} else {
-				require.NoError(t, err)
-				require.Equal(t, "ready", string(data))
-				require.Equal(t, 2, calls)
+			require.Equal(t, tt.wantError, err != nil)
+			require.Equal(t, tt.wantBody, string(data))
+			require.Equal(t, tt.wantCalls, calls)
+			if tt.wantError {
+				require.ErrorContains(t, err, fmt.Sprint(tt.status))
 			}
 		})
 	}
 }
 
+// TestSourceCancellation checks that cancellation during a request stops retries.
 func TestSourceCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	calls := 0
@@ -130,9 +182,9 @@ func TestSourceCancellation(t *testing.T) {
 	_, err := s.fetch(ctx, "rpm", "repodata/repomd.xml", nil)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, 1, calls)
-	require.ErrorIs(t, s.pause(ctx, 0), context.Canceled)
 }
 
+// TestSourceRetryLimit checks that persistent origin failures stop at the configured request retry limit.
 func TestSourceRetryLimit(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -147,6 +199,7 @@ func TestSourceRetryLimit(t *testing.T) {
 	require.Equal(t, 3, calls)
 }
 
+// TestSourceValidation rejects invalid origin URLs, incomplete fingerprints, and unsafe repository paths.
 func TestSourceValidation(t *testing.T) {
 	for _, raw := range []string{"", "relative/path", "ftp://example.org", "https://example.org?query=1", "https://example.org/#fragment", "https://user:password@example.org"} {
 		_, err := NewSource(raw, "https://example.org", testFingerprint)
@@ -168,6 +221,7 @@ func TestSourceValidation(t *testing.T) {
 	}
 }
 
+// TestSourceRetriesInterruptedBody checks that an incomplete HTTP response body is fetched again.
 func TestSourceRetriesInterruptedBody(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -186,4 +240,23 @@ func TestSourceRetriesInterruptedBody(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "complete", string(body))
 	require.Equal(t, 2, calls)
+}
+
+// TestSourceCancellationDuringBackoff checks that cancellation interrupts the library's retry wait.
+func TestSourceCancellationDuringBackoff(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	s := sourceForTest(t, server.URL, server.URL)
+	s.Retries = 3
+	s.Backoff = time.Hour
+	s.Logf = func(string, ...any) { cancel() }
+	_, err := s.fetch(ctx, "rpm", "repodata/repomd.xml", nil)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, calls)
 }
