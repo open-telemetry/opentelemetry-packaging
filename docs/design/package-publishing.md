@@ -287,7 +287,7 @@ The [release runbook](../../RELEASING.md#mirroring-to-r2) describes configuratio
 Before replacing a changed repository's metadata, the mirror saves its previous metadata under `_snapshots/<UTC timestamp>/<repository>/`.
 Only a mutually consistent, signature-verified previous set becomes a rollback snapshot; an interrupted live update is repaired without replacing earlier valid backups.
 A `_complete` object written last identifies a finished backup, and the 10 newest complete snapshots per repository are retained after successful publication.
-Incomplete backups are ignored for retention, and deletions are restricted to `_snapshots/`.
+Incomplete backups do not count toward retention and are pruned once they are a day old; deletions are restricted to `_snapshots/`.
 
 The bucket administrator configures edge caching: 30 days for `.deb` and `.rpm`, and 5 minutes for metadata.
 The tool sets no cache headers and requires no Cloudflare cache-purge token.

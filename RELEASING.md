@@ -161,6 +161,7 @@ Backups are created only from internally consistent, signature-verified metadata
 
 Complete metadata backups live under `_snapshots/<UTC timestamp>/<repository>/`, with a `_complete` object written last.
 The mirror retains the 10 newest complete backups per changed repository and prunes older ones only after successful publication.
+It also prunes backups that a failed run left without `_complete` once they are a day old.
 Packages and old RPM index objects remain available, so restoring metadata does not require restoring packages.
 Do not overlap a manual restore with a mirror workflow run.
 

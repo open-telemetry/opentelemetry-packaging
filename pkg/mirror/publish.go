@@ -21,6 +21,10 @@ const (
 	snapshotsPrefix    = snapshotsDir + "/"
 	snapshotTimeLayout = "20060102T150405.000000000Z"
 	snapshotComplete   = "_complete"
+	// abandonedSnapshotAge is how old a backup without its _complete object
+	// must be before it is pruned. Runs are serialized and take minutes, so
+	// such a backup is left over from a failed run rather than in progress.
+	abandonedSnapshotAge = 24 * time.Hour
 )
 
 // Publication adds metadata backups and retention to a fully verified plan.
@@ -58,6 +62,7 @@ func (p *Plan) Publication(ctx context.Context, store Store, retain int, now tim
 		publication.BackupRepositories[repo.Snapshot.Repository] = backupConsistent(repo)
 		groups := make(map[string][]string)
 		complete := make(map[string]struct{})
+		stamped := make(map[string]time.Time)
 		for _, key := range keys {
 			parts := strings.SplitN(key, "/", 4)
 			if len(parts) != 4 ||
@@ -66,9 +71,11 @@ func (p *Plan) Publication(ctx context.Context, store Store, retain int, now tim
 				validPath(key) != nil {
 				continue
 			}
-			if _, err := time.Parse(snapshotTimeLayout, parts[1]); err != nil {
+			stamp, err := time.Parse(snapshotTimeLayout, parts[1])
+			if err != nil {
 				continue
 			}
+			stamped[parts[1]] = stamp
 			groups[parts[1]] = append(groups[parts[1]], key)
 			if parts[3] == snapshotComplete {
 				complete[parts[1]] = struct{}{}
@@ -81,6 +88,13 @@ func (p *Plan) Publication(ctx context.Context, store Store, retain int, now tim
 		stamps := slices.Sorted(maps.Keys(complete))
 		for _, stamp := range stamps[:max(0, len(stamps)-retain)] {
 			publication.PruneKeys = append(publication.PruneKeys, groups[stamp]...)
+		}
+		// A failed backup never gets its _complete object, so retention,
+		// which counts only complete backups, would otherwise keep it forever.
+		for stamp, keys := range groups {
+			if _, done := complete[stamp]; !done && stamped[stamp].Before(now.Add(-abandonedSnapshotAge)) {
+				publication.PruneKeys = append(publication.PruneKeys, keys...)
+			}
 		}
 	}
 	slices.Sort(publication.PruneKeys)
@@ -126,11 +140,11 @@ func (p *Publication) Apply(ctx context.Context, store Store) error {
 		if p.BackupRepositories[repo.Snapshot.Repository] {
 			backup := snapshotsPrefix + p.SnapshotID + "/" + prefix
 			for _, name := range slices.Sorted(maps.Keys(repo.Current)) {
-				if err := store.Put(ctx, backup+name, bytes.NewReader(repo.Current[name].Data), PutOptions{IfAbsent: true, ContentType: contentType(name)}); err != nil {
+				if err := putMetadata(ctx, store, backup+name, repo.Current[name].Data, PutOptions{IfAbsent: true, ContentType: contentType(name)}); err != nil {
 					return err
 				}
 			}
-			if err := store.Put(ctx, backup+snapshotComplete, strings.NewReader("metadata backup complete\n"), PutOptions{IfAbsent: true, ContentType: "text/plain"}); err != nil {
+			if err := putMetadata(ctx, store, backup+snapshotComplete, []byte("metadata backup complete\n"), PutOptions{IfAbsent: true, ContentType: "text/plain"}); err != nil {
 				return err
 			}
 			p.log("snapshot ready: %s", backup)
@@ -143,7 +157,7 @@ func (p *Publication) Apply(ctx context.Context, store Store) error {
 			if old, exists := repo.Current[name]; exists {
 				options.IfAbsent, options.IfMatch = false, old.ETag
 			}
-			if err := store.Put(ctx, prefix+name, bytes.NewReader(repo.Snapshot.Metadata[name]), options); err != nil {
+			if err := putMetadata(ctx, store, prefix+name, repo.Snapshot.Metadata[name], options); err != nil {
 				return fmt.Errorf("publishing metadata %s%s (rerun after a conflict): %w", prefix, name, err)
 			}
 			p.log("metadata published: %s%s", prefix, name)
@@ -159,6 +173,22 @@ func (p *Publication) Apply(ctx context.Context, store Store) error {
 		p.log("snapshot object pruned: %s", key)
 	}
 	return nil
+}
+
+// putMetadata makes a conditional metadata put that tolerates its own retry.
+// When a put commits but its response is lost, the SDK sends it again, and the
+// condition then fails against the object the first attempt wrote. An object
+// that already holds exactly these bytes is that write, not a conflict.
+func putMetadata(ctx context.Context, store Store, key string, data []byte, options PutOptions) error {
+	err := store.Put(ctx, key, bytes.NewReader(data), options)
+	if !errors.Is(err, ErrPrecondition) {
+		return err
+	}
+	existing, getErr := store.Get(ctx, key)
+	if getErr == nil && bytes.Equal(existing.Data, data) {
+		return nil
+	}
+	return err
 }
 
 func (p *Publication) log(format string, args ...any) {

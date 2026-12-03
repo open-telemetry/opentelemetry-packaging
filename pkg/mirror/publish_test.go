@@ -24,6 +24,7 @@ type memoryStore struct {
 	events     []string
 	conditions map[string]PutOptions
 	failKey    string
+	lostKeys   map[string]bool
 	lists      int
 }
 
@@ -50,6 +51,11 @@ func (s *memoryStore) Put(ctx context.Context, key string, r io.ReadSeeker, opti
 	}
 	s.objects[key] = Object{Data: body, ETag: fmt.Sprintf("\"%x\"", sha256.Sum256(body))}
 	s.hashes[key] = options.SHA256
+	if s.lostKeys[key] {
+		// The write committed, but its response was lost and the SDK's
+		// retry failed its condition against the object it just wrote.
+		return ErrPrecondition
+	}
 	return nil
 }
 
@@ -202,6 +208,19 @@ func TestPublishStopsOnConcurrentMetadataChange(t *testing.T) {
 	}
 }
 
+// TestPublishToleratesRetriedMetadataPut checks that a retried put failing its condition against its own committed write is not a conflict.
+func TestPublishToleratesRetriedMetadataPut(t *testing.T) {
+	old := planSnapshot(t, "debian", planPackage("debian", "1", "package"))
+	next := planSnapshot(t, "debian", planPackage("debian", "1", "package"), planPackage("debian", "2", "package"))
+	store := storeForSnapshots(old)
+	p := publicationForTest(t, store, next)
+	backup := "_snapshots/" + p.SnapshotID + "/debian/"
+	store.lostKeys = map[string]bool{backup + "InRelease": true, backup + snapshotComplete: true, "debian/Packages": true, "debian/InRelease": true}
+	require.NoError(t, p.Apply(t.Context(), store))
+	require.Equal(t, next.Metadata["InRelease"], store.objects["debian/InRelease"].Data)
+	require.Equal(t, old.Metadata["InRelease"], store.objects[backup+"InRelease"].Data)
+}
+
 // TestSnapshotRetentionAndSafeDeletion checks per-repository completed-backup retention and restricts pruning to snapshots after publication succeeds.
 func TestSnapshotRetentionAndSafeDeletion(t *testing.T) {
 	old := planSnapshot(t, "debian", planPackage("debian", "1", "package"))
@@ -217,13 +236,15 @@ func TestSnapshotRetentionAndSafeDeletion(t *testing.T) {
 	}
 	store.objects["_snapshots/not-a-timestamp/debian/InRelease"] = Object{}
 	store.objects["_snapshots/20200101T000000.000000000Z/debian/partial"] = Object{}
+	store.objects["_snapshots/20261201T120000.000000000Z/debian/partial"] = Object{}
 	p := publicationForTest(t, store, next)
-	require.Len(t, p.PruneKeys, 4, "keep the newest existing backup and the new backup")
+	require.Len(t, p.PruneKeys, 5, "keep the newest existing backup and the new backup, and prune the abandoned one")
+	require.Contains(t, p.PruneKeys, "_snapshots/20200101T000000.000000000Z/debian/partial")
 	require.NoError(t, p.Apply(t.Context(), store))
 	for _, key := range p.PruneKeys {
 		require.NotContains(t, store.objects, key)
 	}
-	require.Contains(t, store.objects, "_snapshots/20200101T000000.000000000Z/debian/partial")
+	require.Contains(t, store.objects, "_snapshots/20261201T120000.000000000Z/debian/partial", "a recent incomplete backup may still be in progress")
 	firstDelete := slices.IndexFunc(store.events, func(event string) bool { return strings.HasPrefix(event, "delete ") })
 	lastEntry := slices.Index(store.events, "put debian/InRelease")
 	require.Greater(t, firstDelete, lastEntry, "prune only after successful publication")
