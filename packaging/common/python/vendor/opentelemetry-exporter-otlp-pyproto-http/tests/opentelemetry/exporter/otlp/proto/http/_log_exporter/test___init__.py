@@ -18,6 +18,7 @@ from opentelemetry.exporter.otlp.proto.http._log_exporter import (
 from opentelemetry.sdk._logs.export import LogRecordExportResult
 
 _UNIFORM = "opentelemetry.exporter.otlp.proto.http._log_exporter.uniform"
+_ENCODE = "opentelemetry.exporter.otlp.proto.http._log_exporter.encode_logs"
 
 
 def _ok():
@@ -133,6 +134,41 @@ class TestOTLPLogExporter(unittest.TestCase):
     def test_export_success(self):
         exporter = OTLPLogExporter()
         with patch.object(exporter, "_export", return_value=_ok()):
+            result = exporter.export([])
+        self.assertEqual(result, LogRecordExportResult.SUCCESS)
+        exporter.shutdown()
+
+    def test_max_request_size_defaults_to_64_mib(self):
+        exporter = OTLPLogExporter()
+        self.assertEqual(exporter._max_request_size, 64 * 1024 * 1024)
+        exporter.shutdown()
+
+    def test_max_request_size_arg(self):
+        exporter = OTLPLogExporter(max_request_size=1024)
+        self.assertEqual(exporter._max_request_size, 1024)
+        exporter.shutdown()
+
+    def test_export_drops_request_over_max_request_size(self):
+        exporter = OTLPLogExporter(max_request_size=4)
+        with patch(_ENCODE) as encode, patch.object(exporter, "_export") as export:
+            encode.return_value.SerializeToString.return_value = b"12345"
+            result = exporter.export([])
+        self.assertEqual(result, LogRecordExportResult.FAILURE)
+        export.assert_not_called()
+        exporter.shutdown()
+
+    def test_export_sends_request_at_max_request_size(self):
+        exporter = OTLPLogExporter(max_request_size=5)
+        with patch(_ENCODE) as encode, patch.object(exporter, "_export", return_value=_ok()):
+            encode.return_value.SerializeToString.return_value = b"12345"
+            result = exporter.export([])
+        self.assertEqual(result, LogRecordExportResult.SUCCESS)
+        exporter.shutdown()
+
+    def test_non_positive_max_request_size_disables_limit(self):
+        exporter = OTLPLogExporter(max_request_size=0)
+        with patch(_ENCODE) as encode, patch.object(exporter, "_export", return_value=_ok()):
+            encode.return_value.SerializeToString.return_value = b"12345"
             result = exporter.export([])
         self.assertEqual(result, LogRecordExportResult.SUCCESS)
         exporter.shutdown()

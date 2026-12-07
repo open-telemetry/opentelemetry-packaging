@@ -179,6 +179,31 @@ class TestOTLPMetricExporter(unittest.TestCase):
         self.assertEqual(result, MetricExportResult.SUCCESS)
         exporter.shutdown()
 
+    def test_max_request_size_defaults_to_64_mib(self):
+        exporter = OTLPMetricExporter()
+        self.assertEqual(exporter._max_request_size, 64 * 1024 * 1024)
+        exporter.shutdown()
+
+    def test_max_request_size_arg(self):
+        exporter = OTLPMetricExporter(max_request_size=1024)
+        self.assertEqual(exporter._max_request_size, 1024)
+        exporter.shutdown()
+
+    def test_export_drops_request_over_max_request_size(self):
+        exporter = OTLPMetricExporter(max_request_size=1)
+        with patch.object(exporter, "_export") as export:
+            result = exporter.export(_make_metrics_data(2))
+        self.assertEqual(result, MetricExportResult.FAILURE)
+        export.assert_not_called()
+        exporter.shutdown()
+
+    def test_non_positive_max_request_size_disables_limit(self):
+        exporter = OTLPMetricExporter(max_request_size=0)
+        with patch.object(exporter, "_export", return_value=_ok()):
+            result = exporter.export(_make_metrics_data(2))
+        self.assertEqual(result, MetricExportResult.SUCCESS)
+        exporter.shutdown()
+
     def test_export_after_shutdown_returns_failure(self):
         exporter = OTLPMetricExporter()
         exporter.shutdown()
