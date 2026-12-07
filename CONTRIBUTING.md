@@ -28,7 +28,9 @@ cmd/build-packages/          CLI entry point for building .deb and .rpm packages
 cmd/build-spec/obs/          CLI entry point for writing the specs and source archives built on OBS
 cmd/package-metadata/        Per-component package metadata and build plans for CI (package images, OBS)
 cmd/obs-publish/             CLI entry point for uploading, building, and releasing one package on OBS
+cmd/repo-mirror/             CLI entry point for verifying and mirroring the signed OBS repositories to R2
 cmd/otel-config-check/       Declarative-config validator shipped inside the Python package
+pkg/mirror/                 Signed repository verification, sync planning, conditional R2 publishing, and metadata backups (see its README)
 packaging/
   builder/                   Go library that drives nfpm to create packages
     builder.go               Build orchestration, common metadata
@@ -306,7 +308,7 @@ See [the image documentation](packaging/images/README.md) for configuration, ima
 
 ### Go command unit tests (fast, no containers)
 
-Unit tests cover the Go commands, the package builder, package-image configuration, and build-plan selection.
+Unit tests cover the Go commands, the package builder, package-image configuration, build-plan selection, the OBS client, repository metadata verification, and mirror sync planning.
 
 ```sh
 make go-unit-tests

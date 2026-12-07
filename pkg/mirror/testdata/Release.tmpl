@@ -1,0 +1,8 @@
+{{/*
+Copyright The OpenTelemetry Authors
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+Origin: test
+SHA256:
+ {{printf "%x" .PackagesSHA256}} {{.PackagesSize}} Packages
+ {{printf "%x" .GzipSHA256}} {{.GzipSize}} Packages.gz

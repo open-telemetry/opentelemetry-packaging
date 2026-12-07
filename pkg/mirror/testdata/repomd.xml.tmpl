@@ -1,0 +1,13 @@
+{{/*
+Copyright The OpenTelemetry Authors
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+<repomd xmlns="http://linux.duke.edu/metadata/repo">
+{{range . -}}
+  <data type="{{.Type}}">
+    <checksum type="{{.Checksum.Type}}">{{.Checksum.Value}}</checksum>
+    <size>{{.Size}}</size>
+    <location href="{{.Location.Href}}"/>
+  </data>
+{{end -}}
+</repomd>

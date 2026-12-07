@@ -38,7 +38,8 @@ The work is split into phases.
    Retiring the COPR project and moving users to the OBS repositories happen outside this repository.
    This document covers this phase only in outline.
 3. **Blob storage mirror.** Mirror the published repositories to blob storage behind a project domain.
-   Its provider, domain, and trigger are not decided yet.
+   Cloudflare R2 serves unchanged OBS repositories through `opentelemetry.cdn.cncf.io`, synchronized after successful stable releases.
+   Users reach the CDN through `packages.opentelemetry.io`.
 4. **Retire GitHub Pages.**
 
 ### Goals
@@ -99,12 +100,13 @@ flowchart TD
     git["Git commit on main"] --> ci["GitHub Actions<br/>prepares the sources of each changed package"]
     ci -- "source commit" --> build["OBS: home:opentelemetry:stable:build<br/>builds every repository and architecture"]
     build -- "release (copies the binaries)" --> stable["OBS: home:opentelemetry:stable<br/>signs, generates repository metadata, publishes"]
-    stable --> users["Users<br/>apt repositories on download.opensuse.org"]
-    stable -. "phase 3: mirror" .-> mirror["Blob storage on a project domain"]
-    mirror -.-> users
+    stable -- "GitHub Actions verifies and mirrors" --> mirror["Cloudflare R2<br/>opentelemetry.cdn.cncf.io"]
+    users["Users"] --> publicHost["packages.opentelemetry.io"]
+    publicHost -- "HTTP 302, same path" --> mirror
 ```
 
-In phase 3, a mirror copies the published repositories to blob storage on a project domain, and that address replaces `download.opensuse.org` for users.
+The mirror copies the published repositories to blob storage on a project domain.
+Publishing user-facing install instructions and retiring GitHub Pages remain phase 4.
 See [Blob storage mirror](#blob-storage-mirror).
 
 | Concern | Owner |
@@ -114,7 +116,7 @@ See [Blob storage mirror](#blob-storage-mirror).
 | Signing packages and repository metadata | OBS, with a key it generates and holds |
 | Generating repository metadata (`Packages`, `Release`, `InRelease`) | OBS |
 | Retaining released versions | OBS (`home:opentelemetry:stable`) |
-| Serving users | OBS at first, a blob storage mirror on a project domain from phase 3 |
+| Serving repositories | Cloudflare R2 behind the project domain, synchronized from OBS |
 
 OBS generates the signing key and keeps it on its signing server, and no private key is ever downloaded, uploaded, or handled by the project.
 Subprojects inherit the key of `home:opentelemetry`, and users fetch the public key from the published repository.
@@ -236,20 +238,64 @@ The workflow must also be dispatchable by hand: for the first upload, for a sing
 
 ## Blob storage mirror
 
-OBS publishes the released repositories on `download.opensuse.org`.
-Those URLs name the build service and the project, so pointing users at them ties every installed system to OBS.
+The [mirror workflow](../../.github/workflows/mirror.yml) copies OBS's stable repositories into the Cloudflare R2 bucket `opentelemetry`, served at `https://opentelemetry.cdn.cncf.io`.
+The Go tool [`cmd/repo-mirror`](../../cmd/repo-mirror) verifies and copies the original bytes, preserving OBS signatures and relative package paths.
+It never handles a private signing key or regenerates repository metadata.
 
-In phase 3, the published repositories are mirrored to blob storage and served from a domain the project controls.
-After a release publishes, a mirror job copies the repository contents and metadata exactly as OBS generated them: the packages, the indexes, the signed `Release` and `InRelease` files, and the public key.
-Because the files are copied unchanged, the OBS signatures stay valid and the mirror never needs a signing key.
-The mirror will be the only documented URL for package managers.
+The bucket contains `debian/`, `ubuntu/`, and `rpm/` at its root.
+DEB repositories remain flat repositories, and RPM indexes retain their content-addressed names under `rpm/repodata/`.
+Requests to `https://packages.opentelemetry.io` receive an HTTP 302 redirect to the same path on `https://opentelemetry.cdn.cncf.io`.
+The mirror generates `rpm/opentelemetry.repo` with repository and signing-key URLs on `packages.opentelemetry.io` and enables both `gpgcheck=1` and `repo_gpgcheck=1`.
 
-Note that, if the build system changes, users will need to change which keys they trust, as described in [Risks](#the-signing-key-cannot-be-ported-to-a-different-build-service).
+### Verification and immutability
 
-Until the mirror exists, users install from `download.opensuse.org` directly, and those URLs should be documented as provisional.
-Users who configured them change their apt source once, to the mirror address, when it launches.
-Users of the COPR repository likewise switch once, when COPR is retired.
-The storage provider, domain, bucket layout, and the trigger for the mirror job are not decided yet.
+The origin is `downloadcontent.opensuse.org`, which serves OBS files directly, with `download.opensuse.org` as a fallback when a request or checksum fails.
+The tool verifies DEB `InRelease` and detached `Release` signatures, RPM `repomd.xml` signatures, index checksums, and the size and SHA256 of every new package before making any bucket writes.
+It pins the OBS project's primary key fingerprint in the workflow; a new key requires an explicit update to that pin.
+Repository fetches restart a bounded number of times when OBS republishes during a fetch.
+
+The current bucket indexes record which packages were uploaded previously.
+Entries with the same filename and SHA256 are skipped without requesting the package object; a filename reused with different content fails the run.
+New packages use conditional single-part uploads with `If-None-Match: *` and their SHA256 in user metadata.
+If an interrupted run already uploaded a package, a `412` response is accepted only when that object's stored SHA256 and size match the verified package.
+
+All new packages across all repositories are uploaded before any metadata changes.
+For each changed repository, the tool backs up the current metadata, uploads the key and indexes, and uploads the signed entry point last: `Release`, `Release.gpg`, and then `InRelease` for DEB; `repomd.xml` and then its detached signature for RPM.
+The generated RPM repo file follows the signed metadata.
+Every metadata write requires the ETag read during planning, or absence if the object was missing, so a conflicting writer stops the run instead of silently replacing its update.
+
+These conditions protect individual objects; a metadata update is not a transaction across multiple objects or repositories.
+A failed run can leave partially updated metadata, while its package uploads remain safe to reuse.
+Re-running builds a new plan from the bucket's current state and completes the update.
+Packages, unlisted package versions, and old content-addressed RPM indexes are never deleted.
+
+### Trigger and recovery
+
+The OBS workflow calls the mirror only after all selected publish jobs succeed and a release to `:stable` was requested.
+OBS publishes each repository on its own after a release, and the download server cannot tell a finished publication from one in progress.
+The mirror therefore asks the OBS API for the state of every repository and architecture of `home:opentelemetry:stable`, and fetches the origin only once all are published and none is marked dirty.
+It waits up to 20 minutes, and fails without bucket writes if OBS is still publishing when the window ends; a release that changed nothing finds the repositories published at once and succeeds without writes.
+OBS can take a moment to mark a repository dirty after a release, so a run that starts in that moment mirrors the previous state, and the next run mirrors the rest.
+
+Manual dispatch covers direct OBS releases, project configuration changes, key renewals, and recovery.
+It defaults to a dry run; calls from the OBS workflow default to publishing.
+A repository-wide concurrency group serializes both invocation paths, with metadata conditions also detecting writers outside that group.
+The [release runbook](../../RELEASING.md#mirroring-to-r2) describes configuration, dry runs, and rollback.
+
+### Metadata backups and caching
+
+Before replacing a changed repository's metadata, the mirror saves its previous metadata under `_snapshots/<UTC timestamp>/<repository>/`.
+Only a mutually consistent, signature-verified previous set becomes a rollback snapshot; an interrupted live update is repaired without replacing earlier valid backups.
+A `_complete` object written last identifies a finished backup, and the 10 newest complete snapshots per repository are retained after successful publication.
+Incomplete backups do not count toward retention and are pruned once they are a day old; deletions are restricted to `_snapshots/`.
+
+The bucket administrator configures edge caching: 30 days for `.deb` and `.rpm`, and 5 minutes for metadata.
+The tool sets no cache headers and requires no Cloudflare cache-purge token.
+Independently cached metadata can briefly straddle updates: flat DEB repositories have no signed `by-hash` support, and RPM metadata and detached signatures are separate objects.
+An apt hash mismatch or dnf metadata-signature failure immediately after a sync resolves when the old metadata expires, within about 5 minutes.
+
+Changing build services or rotating the signing key still requires users to update their trusted key, as described in [Risks](#the-signing-key-cannot-be-ported-to-a-different-build-service).
+The mirror keeps the repository address independent of that choice.
 
 ## Risks
 

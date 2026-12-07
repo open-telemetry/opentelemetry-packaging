@@ -220,6 +220,19 @@ func (c *Client) Results(ctx context.Context, project, pkg string) ([]Result, er
 	return list.Results, nil
 }
 
+// RepositoryStates returns the state of every repository and architecture of a
+// project, without the status of each package. A repository that is published
+// and not dirty serves everything released into it.
+func (c *Client) RepositoryStates(ctx context.Context, project string) ([]Result, error) {
+	var list struct {
+		Results []Result `xml:"result"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.url(url.Values{"view": {"summary"}}, "build", project, "_result"), nil, &list); err != nil {
+		return nil, err
+	}
+	return list.Results, nil
+}
+
 // LastJob returns the latest finished build of a package in one repository and
 // architecture, or nil when it has never built there.
 func (c *Client) LastJob(ctx context.Context, project, repository, arch, pkg string) (*Job, error) {
