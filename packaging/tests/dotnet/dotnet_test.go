@@ -34,8 +34,8 @@ type target struct {
 // matrix lists the base images each package format is exercised against. Add a
 // row to cover another base image; the assertions do not change.
 var matrix = []target{
-	{format: "deb", name: "debian-12", baseImage: "mcr.microsoft.com/dotnet/aspnet:9.0-bookworm-slim"},
-	{format: "rpm", name: "fedora-41", baseImage: "fedora:41"},
+	{format: "deb", name: "ubuntu-24.04", baseImage: "mcr.microsoft.com/dotnet/aspnet:10.0-noble"},
+	{format: "rpm", name: "fedora-44", baseImage: "fedora:44"},
 }
 
 func TestDotnetAutoInstrumentation(t *testing.T) {
@@ -69,7 +69,7 @@ func TestDotnetAutoInstrumentation(t *testing.T) {
 // does not vary with the packaging format.
 func TestDotnetDeclarativeConfiguration(t *testing.T) {
 	ctx := context.Background()
-	tg := target{format: "deb", name: "debian-12", baseImage: "mcr.microsoft.com/dotnet/aspnet:9.0-bookworm-slim"}
+	tg := target{format: "deb", name: "ubuntu-24.04", baseImage: "mcr.microsoft.com/dotnet/aspnet:10.0-noble"}
 	t.Run(tg.format, func(t *testing.T) {
 		t.Run(tg.name, func(t *testing.T) {
 			t.Parallel()

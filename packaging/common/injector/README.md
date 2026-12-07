@@ -19,7 +19,7 @@ Each language package installs a configuration file in `/etc/opentelemetry/injec
 
 - `java.conf`: Sets `jvm_auto_instrumentation_agent_path`
 - `nodejs.conf`: Sets `nodejs_auto_instrumentation_agent_path`
-- `dotnet.conf`: Sets `dotnet_auto_instrumentation_agent_path_prefix`
+- `dotnet.conf`: Sets `dotnet_auto_instrumentation_agent_path_prefix` and `dotnet_auto_instrumentation_minimum_dotnet_major_version`
 - `python.conf`: Sets `python_auto_instrumentation_agent_path_prefix`
 
 To add a custom agent configuration, create a file in `conf.d/` (e.g., `99-custom.conf`).

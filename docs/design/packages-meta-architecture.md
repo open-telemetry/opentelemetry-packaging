@@ -273,7 +273,7 @@ The binaries are part of the system package; no files are downloaded at package 
 | Path | Description |
 |------|-------------|
 | `/usr/lib/opentelemetry/dotnet/glibc/…` | Managed assemblies and native profiler library (glibc) |
-| `/etc/opentelemetry/injector/conf.d/dotnet.conf` | Drop-in: `dotnet_auto_instrumentation_agent_path_prefix=/usr/lib/opentelemetry/dotnet` |
+| `/etc/opentelemetry/injector/conf.d/dotnet.conf` | Drop-in: `dotnet_auto_instrumentation_agent_path_prefix=/usr/lib/opentelemetry/dotnet`, `dotnet_auto_instrumentation_minimum_dotnet_major_version=10` |
 | `/etc/opentelemetry/dotnet/otel-config.yaml` | Declarative configuration file (.NET-specific reference) |
 | `/usr/share/man/man8/opentelemetry-dotnet.8.gz` | Man page |
 | `/usr/share/doc/opentelemetry-dotnet-autoinstrumentation/` | Documentation and copyright |
@@ -450,6 +450,7 @@ Folding it into the metapackage's dependency graph would incorrectly imply it is
 | `jvm_auto_instrumentation_agent_path` | `conf.d/java.conf` | Absolute path to the Java agent JAR |
 | `nodejs_auto_instrumentation_agent_path` | `conf.d/nodejs.conf` | Absolute path to the Node.js agent entry point |
 | `dotnet_auto_instrumentation_agent_path_prefix` | `conf.d/dotnet.conf` | Directory prefix for the .NET agent (injector appends `glibc/` or `musl/`) |
+| `dotnet_auto_instrumentation_minimum_dotnet_major_version` | `conf.d/dotnet.conf` | Oldest .NET major version the injector instruments; applications whose `runtimeconfig.json` targets an older version are skipped |
 | `python_auto_instrumentation_agent_path_prefix` | `conf.d/python.conf` | Path prefix for the Python agent (the injector resolves the `glibc/` subdirectory and prepends it to `PYTHONPATH`) |
 | `all_auto_instrumentation_agents_env_path` | `injector.conf` | Path to the default environment variables file |
 
