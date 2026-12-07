@@ -191,7 +191,7 @@ jobs:
     if: needs.plan.outputs.project == 'stable' && needs.plan.outputs.release == 'true'
     permissions:
       contents: read
-    uses: ./.github/workflows/mirror.yml
+    uses: $/.github/workflows/mirror.yml
     with:
       wait: 20m
     secrets:
