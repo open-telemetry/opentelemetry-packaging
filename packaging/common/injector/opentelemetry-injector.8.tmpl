@@ -52,6 +52,10 @@ Path to the Node.js agent entry point.
 Path prefix for the .NET agent (the injector resolves the glibc/
 subdirectory beneath it).
 .TP
+.B dotnet_auto_instrumentation_minimum_dotnet_major_version
+Oldest .NET major version to inject into; applications whose
+runtimeconfig.json targets an older version are skipped.
+.TP
 .B python_auto_instrumentation_agent_path_prefix
 Path prefix for the Python agent (the injector resolves the glibc/
 subdirectory beneath it and prepends it to PYTHONPATH).

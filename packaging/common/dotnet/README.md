@@ -13,6 +13,7 @@ The injector resolves the agent path as `<prefix>/<libc>`; only the glibc varian
 
 When combined with the `opentelemetry-injector` package, .NET applications are automatically instrumented.
 The agent path prefix is registered via a drop-in configuration file at `/etc/opentelemetry/injector/conf.d/dotnet.conf`.
+The same file sets `dotnet_auto_instrumentation_minimum_dotnet_major_version=10`, so the injector skips applications that target .NET 9 or older, which the bundled agent no longer supports.
 
 ## Configuration
 
