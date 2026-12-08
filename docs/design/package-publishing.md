@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Implemented
 
 ## Context
 
@@ -40,7 +40,9 @@ The work is split into phases.
 3. **Blob storage mirror.** Mirror the published repositories to blob storage behind a project domain.
    Cloudflare R2 serves unchanged OBS repositories through `opentelemetry.cdn.cncf.io`, synchronized after successful stable releases.
    Users reach the CDN through `packages.opentelemetry.io`.
-4. **Retire GitHub Pages.**
+4. **Retire GitHub Pages.** Stop publishing the unsigned repositories on GitHub Pages.
+   The repository no longer contains their workflow or landing page, and the install instructions point users at `packages.opentelemetry.io`.
+   The `gh-pages` branch will be retired and GitHub Pages turned off.
 
 ### Goals
 
@@ -106,7 +108,7 @@ flowchart TD
 ```
 
 The mirror copies the published repositories to blob storage on a project domain.
-Publishing user-facing install instructions and retiring GitHub Pages remain phase 4.
+The [install instructions](../../README.md#installing) point users at `packages.opentelemetry.io`.
 See [Blob storage mirror](#blob-storage-mirror).
 
 | Concern | Owner |

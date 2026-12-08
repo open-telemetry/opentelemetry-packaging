@@ -14,18 +14,8 @@ The tag push triggers the [Build workflow](.github/workflows/build.yml), which l
 When all tests pass, the `publish-release` job creates a GitHub release with auto-generated notes and all `.deb` and `.rpm` files attached.
 The `publish-release` job runs only in the `open-telemetry/opentelemetry-packaging` repository: tags pushed to forks build and test, but do not create a release.
 
-Publishing the release triggers the [Publish Package Repositories workflow](.github/workflows/publish-repos.yml), which:
-
-1. Downloads the `.deb` and `.rpm` assets from the release.
-2. Generates the APT repository metadata in a Debian container, and the YUM repository metadata (with `createrepo_c`, to preserve weak dependencies) in a Fedora container.
-3. Renders the landing page from `packaging/repo/index.html`, substituting the release tag and the repository URL.
-4. Deploys the result to the `gh-pages` branch.
-
-The workflow can also be dispatched manually with an existing release tag, to re-publish the repositories without cutting a new release.
-
-```sh
-gh workflow run publish-repos.yml -f tag=v1.0.0
-```
+Installable packages are not published from the release.
+The [Open Build Service](#building-on-the-open-build-service) builds and signs them, and the [mirror](#mirroring-to-r2) serves them at `packages.opentelemetry.io`.
 
 ## Package images
 
@@ -106,7 +96,6 @@ The [mirror workflow](.github/workflows/mirror.yml) publishes the signed OBS `de
 It copies the original metadata and packages and generates `rpm/opentelemetry.repo` with both package and repository signature checks enabled.
 After publication, users can fetch the file at `https://packages.opentelemetry.io/rpm/opentelemetry.repo`, which redirects to the same path on the CDN.
 The `baseurl` and `gpgkey` entries inside the file also use `https://packages.opentelemetry.io`.
-GitHub Pages publishing and its install instructions remain separate until their retirement in phase 4.
 
 The workflow uses the repository secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_ENDPOINT`, and the `OBS_USERNAME` and `OBS_PASSWORD` that the OBS workflow already uses.
 The token needs Object Read & Write access to the mirror bucket only; no Cloudflare cache-management token is needed.
@@ -214,13 +203,3 @@ gh variable delete MIRROR_PAUSED
 
 The [mirror library documentation](pkg/mirror/README.md) lists every configuration variable and flag for local runs.
 Runtime credentials are always supplied through the environment.
-
-## One-time GitHub Pages setup
-
-Deploying only pushes the `gh-pages` branch; serving it requires GitHub Pages to be enabled once in the repository settings ("Deploy from a branch", branch `gh-pages`, path `/`).
-Until Pages is enabled, the publish workflow succeeds but nothing is served at the repository's `github.io` URL.
-
-## Testing the publishing pipeline in a fork
-
-The Publish Package Repositories workflow has no repository guard and computes the repository URL from the repository owner, so it works unmodified in a fork.
-Create a release in the fork with `.deb` and `.rpm` assets attached (for example, re-using the artifacts of a Build workflow run), enable GitHub Pages on the `gh-pages` branch, and the repositories publish under the fork's `github.io` URL.
