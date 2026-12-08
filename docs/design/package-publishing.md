@@ -42,7 +42,7 @@ The work is split into phases.
    Users reach the CDN through `packages.opentelemetry.io`.
 4. **Retire GitHub Pages.** Stop publishing the unsigned repositories on GitHub Pages.
    The repository no longer contains their workflow or landing page, and the install instructions point users at `packages.opentelemetry.io`.
-   The `gh-pages` branch will be retired and GitHub Pages turned off.
+   GitHub Pages is turned off, and the `gh-pages` branch is deleted; its last commit is kept as the `gh-pages-archive` tag.
 
 ### Goals
 
