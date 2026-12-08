@@ -10,16 +10,38 @@ Users can achieve observability through a single command:
 
 ## Installing
 
-Each release publishes APT and YUM repositories on [GitHub Pages](https://open-telemetry.github.io/opentelemetry-packaging/), together with a landing page that carries the complete installation instructions, including selective per-language installs.
+The packages are built and signed on the [Open Build Service](https://build.opensuse.org/project/show/home:opentelemetry:stable) and served from `packages.opentelemetry.io`.
+Debian 12 and newer, Ubuntu 22.04 and newer, and Fedora and RHEL-compatible distributions (EL 9 and newer) are supported, on `x86_64` and `aarch64`.
+Both package managers verify the repository signature, so there is no need to disable signature checks.
 
-> [!NOTE]
-> The GitHub Pages hosting is an interim solution, and the repository URLs below will change when the packages move to their permanent distribution infrastructure.
+### Debian and Ubuntu
 
-On Debian and Ubuntu, add the APT repository:
+Create the directory for third-party signing keys, if it does not exist yet:
 
 ```sh
-echo "deb [trusted=yes] https://open-telemetry.github.io/opentelemetry-packaging/debian stable main" | sudo tee /etc/apt/sources.list.d/opentelemetry.list
+sudo install -d -m 0755 /etc/apt/keyrings
 ```
+
+Download the repository signing key:
+
+```sh
+curl -fsSL https://packages.opentelemetry.io/debian/Release.key | sudo tee /etc/apt/keyrings/opentelemetry.asc > /dev/null
+```
+
+Add the repository, on Debian:
+
+```sh
+sudo tee /etc/apt/sources.list.d/opentelemetry.sources > /dev/null <<EOF
+Types: deb
+URIs: https://packages.opentelemetry.io/debian/
+Suites: ./
+Signed-By: /etc/apt/keyrings/opentelemetry.asc
+EOF
+```
+
+> [!NOTE]
+> On Ubuntu, replace `debian` with `ubuntu` in the `URIs` line.
+> Both repositories are signed with the same key, so the key downloaded above works for either.
 
 Refresh the package index:
 
@@ -33,22 +55,54 @@ Install the full auto-instrumentation suite:
 sudo apt install opentelemetry
 ```
 
-On Fedora, RHEL, and derivatives, add the YUM repository:
+### Fedora, RHEL, and derivatives
+
+Add the repository.
+The file enables package and repository metadata signature checks, and fetches the signing key from the same host.
 
 ```sh
-cat <<EOF | sudo tee /etc/yum.repos.d/opentelemetry.repo
-[opentelemetry]
-name=OpenTelemetry Auto-Instrumentation System Packages
-baseurl=https://open-telemetry.github.io/opentelemetry-packaging/rpm/packages
-enabled=1
-gpgcheck=0
-EOF
+sudo curl -fsSL -o /etc/yum.repos.d/opentelemetry.repo https://packages.opentelemetry.io/rpm/opentelemetry.repo
 ```
 
 Install the full auto-instrumentation suite:
 
 ```sh
 sudo dnf install opentelemetry
+```
+
+> [!NOTE]
+> On EL 9 (RHEL 9, AlmaLinux 9, Rocky Linux 9), the default `python3` package is Python 3.9, which the Python auto-instrumentation does not support: it needs CPython 3.10 to 3.13.
+> To instrument Python applications, run them on a newer interpreter from AppStream, such as `python3.11` or `python3.12`.
+> See [#217](https://github.com/open-telemetry/opentelemetry-packaging/issues/217).
+>
+> ```sh
+> sudo dnf install python3.11
+> ```
+
+### Installing a single language
+
+The `opentelemetry` package pulls in every component.
+To instrument a single language, install the injector and that language's package.
+The language packages only suggest the injector, so without it the agents are installed but nothing loads them automatically.
+
+| Package | Contents |
+| --- | --- |
+| `opentelemetry-injector` | `LD_PRELOAD` injector that loads the agents into every process automatically |
+| `opentelemetry-java-autoinstrumentation` | Java agent |
+| `opentelemetry-nodejs-autoinstrumentation` | Node.js agent |
+| `opentelemetry-dotnet-autoinstrumentation` | .NET agent |
+| `opentelemetry-python-autoinstrumentation` | Python agent |
+
+For example, to instrument Java applications only, on Debian and Ubuntu:
+
+```sh
+sudo apt install opentelemetry-injector opentelemetry-java-autoinstrumentation
+```
+
+On Fedora, RHEL, and derivatives:
+
+```sh
+sudo dnf install opentelemetry-injector opentelemetry-java-autoinstrumentation
 ```
 
 ## Configuring where telemetry goes
