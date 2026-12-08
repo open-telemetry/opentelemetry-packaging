@@ -267,7 +267,6 @@ When several releases of the same component version are available, pick the high
 
 A release of a package normally has the same version string in the Debian, Ubuntu, and RPM repositories.
 The repositories keep earlier versions, but the project does not guarantee how long a version stays available.
-The RPM repository started later than the Debian and Ubuntu ones, so it lists fewer earlier versions.
 
 #### Listing available versions
 
