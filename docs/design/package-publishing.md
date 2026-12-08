@@ -291,10 +291,12 @@ Only a mutually consistent, signature-verified previous set becomes a rollback s
 A `_complete` object written last identifies a finished backup, and the 10 newest complete snapshots per repository are retained after successful publication.
 Incomplete backups do not count toward retention and are pruned once they are a day old; deletions are restricted to `_snapshots/`.
 
-The bucket administrator configures edge caching: 30 days for `.deb` and `.rpm`, and 5 minutes for metadata.
-The tool sets no cache headers and requires no Cloudflare cache-purge token.
-Independently cached metadata can briefly straddle updates: flat DEB repositories have no signed `by-hash` support, and RPM metadata and detached signatures are separate objects.
-An apt hash mismatch or dnf metadata-signature failure immediately after a sync resolves when the old metadata expires, within about 5 minutes.
+The bucket administrator configures edge caching for `.deb` and `.rpm` files, which are immutable, for 30 days.
+The mirror writes live metadata with `Cache-Control: no-cache`, so the CDN revalidates it on every request instead of applying its default caching by file extension.
+Without that header, Cloudflare cached `Packages.gz` for 4 hours while `InRelease` was served fresh, and `apt update` failed with a size mismatch until the cached index expired.
+Flat DEB repositories have no signed `by-hash` support, and RPM metadata and detached signatures are separate objects, so a client that downloads them during a sync can still see a mix of old and new metadata.
+Retrying after the sync completes resolves that.
+The tool requires no Cloudflare cache-purge token, but metadata written before it set the header keeps the CDN's default caching until it next changes or is purged.
 
 Changing build services or rotating the signing key still requires users to update their trusted key, as described in [Risks](#the-signing-key-cannot-be-ported-to-a-different-build-service).
 The mirror keeps the repository address independent of that choice.

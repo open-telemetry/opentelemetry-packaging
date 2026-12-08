@@ -50,7 +50,7 @@ New packages stream into a private temporary directory, which is removed on comp
 Dry runs follow the same verification and download path as publication.
 
 All packages upload first, using single-part conditional puts with their verified SHA256 stored as user metadata.
-Metadata follows in key, index, and signed-entry-point order, guarded by the ETags read during planning.
+Metadata follows in key, index, and signed-entry-point order, guarded by the ETags read during planning, and with `Cache-Control: no-cache` so the CDN revalidates it on every request.
 An interrupted package upload is reused only when its stored hash and size match; a metadata conflict stops the run for a new plan.
 The release runbook documents [recovery and rollback](../../RELEASING.md#mirroring-to-r2).
 

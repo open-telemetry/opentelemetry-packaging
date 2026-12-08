@@ -188,11 +188,11 @@ The placeholder `$file` is each path from the appropriate ordered list, relative
 | `rpm` | `repodata/repomd.xml.key`, all backed-up `repodata/*.xml.gz`, `repodata/repomd.xml`, `repodata/repomd.xml.asc`, and `opentelemetry.repo` if present |
 
 ```sh
-aws s3 cp "./mirror-rollback/$RESTORE_REPO/$file" "s3://$R2_BUCKET/$RESTORE_REPO/$file" --endpoint-url "$R2_ENDPOINT"
+aws s3 cp "./mirror-rollback/$RESTORE_REPO/$file" "s3://$R2_BUCKET/$RESTORE_REPO/$file" --cache-control no-cache --endpoint-url "$R2_ENDPOINT"
 ```
 
-Metadata is cached at the edge for 5 minutes, so allow that interval for a rollback to reach clients.
-Immediately after either a publication or rollback, independently cached metadata can cause a transient apt hash mismatch or dnf metadata-signature error; retry after the cache expires.
+The `--cache-control no-cache` option matches what the mirror writes, so the CDN revalidates the restored metadata on every request and clients see it immediately.
+A client that downloads metadata while a publication or rollback is in progress can still get a transient apt hash mismatch or dnf metadata-signature error; retry once the copy completes.
 No package objects are replaced during either operation.
 
 Once OBS serves good metadata again, delete the variable to resume mirroring, and dispatch a dry run to review what the next publication will change.

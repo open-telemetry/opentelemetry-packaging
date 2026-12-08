@@ -153,7 +153,7 @@ func (p *Publication) Apply(ctx context.Context, store Store) error {
 			if !slices.Contains(repo.ChangedMetadata, name) {
 				continue
 			}
-			options := PutOptions{IfAbsent: true, ContentType: contentType(name)}
+			options := PutOptions{IfAbsent: true, ContentType: contentType(name), CacheControl: metadataCacheControl}
 			if old, exists := repo.Current[name]; exists {
 				options.IfAbsent, options.IfMatch = false, old.ETag
 			}
@@ -171,6 +171,13 @@ func (p *Publication) Apply(ctx context.Context, store Store) error {
 	}
 	return nil
 }
+
+// metadataCacheControl makes CDN caches revalidate live repository metadata
+// on every request. Most of it keeps the same name across releases, and
+// Cloudflare caches some of it by extension, such as Packages.gz, for hours
+// when the object sets no Cache-Control. A cached index that no longer matches
+// the freshly signed InRelease makes apt update fail.
+const metadataCacheControl = "no-cache"
 
 // putMetadata makes a conditional metadata put that tolerates its own retry.
 // When a put commits but its response is lost, the SDK sends it again, and the

@@ -24,12 +24,14 @@ import (
 var ErrPrecondition = errors.New("object precondition failed")
 
 // PutOptions makes every write conditional. SHA256 is stored as user metadata
-// on packages, independently of S3's native checksum support.
+// on packages, independently of S3's native checksum support. CacheControl is
+// stored on the object and served to clients and CDN caches.
 type PutOptions struct {
-	IfMatch     string
-	IfAbsent    bool
-	SHA256      string
-	ContentType string
+	IfMatch      string
+	IfAbsent     bool
+	SHA256       string
+	ContentType  string
+	CacheControl string
 }
 
 // PackageInfo is the information needed to resolve an interrupted package put.
@@ -119,6 +121,9 @@ func (s *S3Store) Put(ctx context.Context, key string, body io.ReadSeeker, optio
 	}
 	if options.ContentType != "" {
 		input.ContentType = &options.ContentType
+	}
+	if options.CacheControl != "" {
+		input.CacheControl = &options.CacheControl
 	}
 	if options.SHA256 != "" {
 		input.Metadata = map[string]string{"sha256": options.SHA256}
