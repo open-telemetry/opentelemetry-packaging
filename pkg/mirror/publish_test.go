@@ -124,6 +124,7 @@ func TestPublishOrder(t *testing.T) {
 		require.Equal(t, "put "+file.Key(), store.events[i], "all packages precede all metadata and backups")
 		require.Equal(t, file.Package.SHA256, store.hashes[file.Key()])
 		require.True(t, store.conditions[file.Key()].IfAbsent)
+		require.Empty(t, store.conditions[file.Key()].CacheControl, "packages are immutable")
 	}
 	for _, repo := range p.Plan.Repositories {
 		name := repo.Snapshot.Repository
@@ -140,11 +141,15 @@ func TestPublishOrder(t *testing.T) {
 			}
 		}
 		require.Equal(t, expected, live)
+		for _, file := range live {
+			require.Equal(t, "no-cache", store.conditions[name+"/"+file].CacheControl, "live metadata %s/%s", name, file)
+		}
 		marker := "_snapshots/" + p.SnapshotID + "/" + name + "/" + snapshotComplete
 		require.Less(t, slices.Index(store.events, "put "+marker), slices.Index(store.events, "put "+name+"/"+live[0]))
 		for file, old := range repo.Current {
 			backup := "_snapshots/" + p.SnapshotID + "/" + name + "/" + file
 			require.Equal(t, old.Data, store.objects[backup].Data)
+			require.Empty(t, store.conditions[backup].CacheControl, "backups are not served")
 		}
 	}
 }

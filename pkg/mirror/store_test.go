@@ -145,6 +145,19 @@ func TestS3ConditionalMetadataAndErrors(t *testing.T) {
 	require.Error(t, store.Put(t.Context(), "debian/Packages", strings.NewReader("metadata"), PutOptions{IfMatch: "old", IfAbsent: true}))
 }
 
+// TestS3CacheControl checks that a put sends Cache-Control as object metadata only when asked to.
+func TestS3CacheControl(t *testing.T) {
+	sent := make(map[string]string)
+	store, _ := s3StoreForTest(t, func(r *http.Request) {
+		if r.Method == http.MethodPut {
+			sent[strings.TrimPrefix(r.URL.Path, "/test-bucket/")] = r.Header.Get("Cache-Control")
+		}
+	})
+	require.NoError(t, store.Put(t.Context(), "debian/Packages.gz", strings.NewReader("index"), PutOptions{IfAbsent: true, CacheControl: "no-cache"}))
+	require.NoError(t, store.Put(t.Context(), "debian/package.deb", strings.NewReader("package"), PutOptions{IfAbsent: true}))
+	require.Equal(t, map[string]string{"debian/Packages.gz": "no-cache", "debian/package.deb": ""}, sent)
+}
+
 // TestS3MissingBucketIsNotEmpty checks that reading from a bucket that does not exist fails rather than reporting absent objects.
 func TestS3MissingBucketIsNotEmpty(t *testing.T) {
 	server := httptest.NewServer(gofakes3.New(s3mem.New()).Server())
