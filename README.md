@@ -14,72 +14,7 @@ The packages are built and signed on the [Open Build Service](https://build.open
 Debian 12 and newer, Ubuntu 22.04 and newer, and Fedora and RHEL-compatible distributions (EL 9 and newer) are supported, on `x86_64` and `aarch64`.
 Both package managers verify the repository signature, so there is no need to disable signature checks.
 
-### Debian and Ubuntu
-
-Create the directory for third-party signing keys, if it does not exist yet:
-
-```sh
-sudo install -d -m 0755 /etc/apt/keyrings
-```
-
-Download the repository signing key:
-
-```sh
-curl -fsSL https://packages.opentelemetry.io/debian/Release.key | sudo tee /etc/apt/keyrings/opentelemetry.asc > /dev/null
-```
-
-Add the repository, on Debian:
-
-```sh
-sudo tee /etc/apt/sources.list.d/opentelemetry.sources > /dev/null <<EOF
-Types: deb
-URIs: https://packages.opentelemetry.io/debian/
-Suites: ./
-Signed-By: /etc/apt/keyrings/opentelemetry.asc
-EOF
-```
-
-> [!NOTE]
-> On Ubuntu, replace `debian` with `ubuntu` in the `URIs` line.
-> Both repositories are signed with the same key, so the key downloaded above works for either.
-
-Refresh the package index:
-
-```sh
-sudo apt update
-```
-
-Install the full auto-instrumentation suite:
-
-```sh
-sudo apt install opentelemetry
-```
-
-### Fedora, RHEL, and derivatives
-
-Add the repository.
-The file enables package and repository metadata signature checks, and fetches the signing key from the same host.
-
-```sh
-sudo curl -fsSL -o /etc/yum.repos.d/opentelemetry.repo https://packages.opentelemetry.io/rpm/opentelemetry.repo
-```
-
-Install the full auto-instrumentation suite:
-
-```sh
-sudo dnf install opentelemetry
-```
-
-> [!NOTE]
-> On EL 9 (RHEL 9, AlmaLinux 9, Rocky Linux 9), the default `python3` package is Python 3.9, which the Python auto-instrumentation does not support: it needs CPython 3.10 to 3.13.
-> To instrument Python applications, run them on a newer interpreter from AppStream, such as `python3.11` or `python3.12`.
-> See [#217](https://github.com/open-telemetry/opentelemetry-packaging/issues/217).
->
-> ```sh
-> sudo dnf install python3.11
-> ```
-
-### Installing a single language
+### Packages
 
 The `opentelemetry` package pulls in every component.
 To instrument a single language, install the injector and that language's package.
@@ -93,17 +28,229 @@ The language packages only suggest the injector, so without it the agents are in
 | `opentelemetry-dotnet-autoinstrumentation` | .NET agent |
 | `opentelemetry-python-autoinstrumentation` | Python agent |
 
-For example, to instrument Java applications only, on Debian and Ubuntu:
+### Debian
+
+#### Repository
+
+Create the directory for third-party signing keys, if it does not exist yet:
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+```
+
+Download the repository signing key:
+
+```sh
+curl -fsSL https://packages.opentelemetry.io/debian/Release.key | sudo tee /etc/apt/keyrings/opentelemetry.asc > /dev/null
+```
+
+Add the repository:
+
+```sh
+sudo tee /etc/apt/sources.list.d/opentelemetry.sources > /dev/null <<EOF
+Types: deb
+URIs: https://packages.opentelemetry.io/debian/
+Suites: ./
+Signed-By: /etc/apt/keyrings/opentelemetry.asc
+EOF
+```
+
+#### Installation
+
+Refresh the package index:
+
+```sh
+sudo apt update
+```
+
+Install the full auto-instrumentation suite:
+
+```sh
+sudo apt install opentelemetry
+```
+
+Alternatively, install the injector and a single language:
+
+<details>
+<summary>Java</summary>
 
 ```sh
 sudo apt install opentelemetry-injector opentelemetry-java-autoinstrumentation
 ```
 
-On Fedora, RHEL, and derivatives:
+</details>
+
+<details>
+<summary>Node.js</summary>
+
+```sh
+sudo apt install opentelemetry-injector opentelemetry-nodejs-autoinstrumentation
+```
+
+</details>
+
+<details>
+<summary>.NET</summary>
+
+```sh
+sudo apt install opentelemetry-injector opentelemetry-dotnet-autoinstrumentation
+```
+
+</details>
+
+<details>
+<summary>Python</summary>
+
+```sh
+sudo apt install opentelemetry-injector opentelemetry-python-autoinstrumentation
+```
+
+</details>
+
+### Ubuntu
+
+#### Repository
+
+Create the directory for third-party signing keys, if it does not exist yet:
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+```
+
+Download the repository signing key:
+
+```sh
+curl -fsSL https://packages.opentelemetry.io/ubuntu/Release.key | sudo tee /etc/apt/keyrings/opentelemetry.asc > /dev/null
+```
+
+Add the repository:
+
+```sh
+sudo tee /etc/apt/sources.list.d/opentelemetry.sources > /dev/null <<EOF
+Types: deb
+URIs: https://packages.opentelemetry.io/ubuntu/
+Suites: ./
+Signed-By: /etc/apt/keyrings/opentelemetry.asc
+EOF
+```
+
+#### Installation
+
+Refresh the package index:
+
+```sh
+sudo apt update
+```
+
+Install the full auto-instrumentation suite:
+
+```sh
+sudo apt install opentelemetry
+```
+
+Alternatively, install the injector and a single language:
+
+<details>
+<summary>Java</summary>
+
+```sh
+sudo apt install opentelemetry-injector opentelemetry-java-autoinstrumentation
+```
+
+</details>
+
+<details>
+<summary>Node.js</summary>
+
+```sh
+sudo apt install opentelemetry-injector opentelemetry-nodejs-autoinstrumentation
+```
+
+</details>
+
+<details>
+<summary>.NET</summary>
+
+```sh
+sudo apt install opentelemetry-injector opentelemetry-dotnet-autoinstrumentation
+```
+
+</details>
+
+<details>
+<summary>Python</summary>
+
+```sh
+sudo apt install opentelemetry-injector opentelemetry-python-autoinstrumentation
+```
+
+</details>
+
+### Fedora, RHEL, and derivatives
+
+#### Repository
+
+Add the repository.
+The file enables package and repository metadata signature checks, and fetches the signing key from the same host.
+
+```sh
+sudo curl -fsSL -o /etc/yum.repos.d/opentelemetry.repo https://packages.opentelemetry.io/rpm/opentelemetry.repo
+```
+
+#### Installation
+
+Install the full auto-instrumentation suite:
+
+```sh
+sudo dnf install opentelemetry
+```
+
+Alternatively, install the injector and a single language:
+
+<details>
+<summary>Java</summary>
 
 ```sh
 sudo dnf install opentelemetry-injector opentelemetry-java-autoinstrumentation
 ```
+
+</details>
+
+<details>
+<summary>Node.js</summary>
+
+```sh
+sudo dnf install opentelemetry-injector opentelemetry-nodejs-autoinstrumentation
+```
+
+</details>
+
+<details>
+<summary>.NET</summary>
+
+```sh
+sudo dnf install opentelemetry-injector opentelemetry-dotnet-autoinstrumentation
+```
+
+</details>
+
+<details>
+<summary>Python</summary>
+
+```sh
+sudo dnf install opentelemetry-injector opentelemetry-python-autoinstrumentation
+```
+
+</details>
+
+> [!NOTE]
+> On EL 9 (RHEL 9, AlmaLinux 9, Rocky Linux 9), the default `python3` package is Python 3.9, which the Python auto-instrumentation does not support: it needs CPython 3.10 to 3.13.
+> To instrument Python applications, run them on a newer interpreter from AppStream, such as `python3.11` or `python3.12`.
+> See [#217](https://github.com/open-telemetry/opentelemetry-packaging/issues/217).
+>
+> ```sh
+> sudo dnf install python3.11
+> ```
 
 ## Configuring where telemetry goes
 
