@@ -253,7 +253,7 @@ class OTLPSpanExporter(SpanExporter):
                     break
             return SpanExportResult.FAILURE
 
-    def shutdown(self):
+    def shutdown(self, timeout_millis: float = 30_000, **kwargs) -> None:
         if self._shutdown:
             _logger.warning("Exporter already shutdown, ignoring call")
             return

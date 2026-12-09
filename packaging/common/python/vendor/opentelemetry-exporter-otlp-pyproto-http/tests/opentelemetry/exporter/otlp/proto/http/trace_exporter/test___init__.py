@@ -230,6 +230,11 @@ class TestOTLPSpanExporter(unittest.TestCase):
         exporter.shutdown()
         self.assertTrue(exporter._shutdown)
 
+    def test_shutdown_accepts_timeout_millis(self):
+        exporter = OTLPSpanExporter()
+        exporter.shutdown(timeout_millis=1000)
+        self.assertTrue(exporter._shutdown)
+
     def test_shutdown_twice_logs_warning(self):
         exporter = OTLPSpanExporter()
         exporter.shutdown()
