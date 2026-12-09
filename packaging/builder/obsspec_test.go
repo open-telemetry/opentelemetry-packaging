@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/goreleaser/nfpm/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -60,31 +59,6 @@ func TestOBSVersionRelease(t *testing.T) {
 	}
 }
 
-// The version must be the one nfpm writes, so a DEB built by debbuild and one
-// built by nfpm from the same tag compare as the same upstream version.
-//
-// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
-func TestOBSVersionReleaseMatchesNfpm(t *testing.T) {
-	packager, err := nfpm.Get("deb")
-	require.NoError(t, err)
-
-	for _, v := range []string{"1.2.3", "0.0.0-dev", "1.0.0-rc.1", "1.0.0-alpha+build", "1.2.3+build.5", "1.2", "2026a"} {
-		info, cleanup, err := Meta.Info(testConfig(t, v), "deb")
-		if cleanup != nil {
-			defer cleanup()
-		}
-		require.NoError(t, err)
-
-		// The file name nfpm gives the package spells out the version it
-		// writes, after the defaults it applies while packaging.
-		name := packager.ConventionalFileName(nfpm.WithDefaults(info))
-
-		version, _, err := OBSVersionRelease(testConfig(t, v))
-		require.NoError(t, err)
-		assert.Equal(t, Meta.PackageName+"_"+version+"_all.deb", name, "version %s", v)
-	}
-}
-
 func TestWriteOBSSpecPreamble(t *testing.T) {
 	spec := renderOBSSpec(t, "1.2.3", Injector)
 
@@ -101,7 +75,7 @@ func TestWriteOBSSpecPreamble(t *testing.T) {
 	assert.Contains(t, debbuild, "Group:          utils\n")
 	assert.NotContains(t, rpm, "Group:")
 	assert.Contains(t, spec, "Packager:       The OpenTelemetry Authors\n")
-	// The dependencies are the declared ones only, as in the nfpm packages.
+	// For debbuild the dependencies are the declared ones only.
 	// For rpm they are whatever it generates from the binaries, which is how the glibc symbol versions reach its Requires.
 	assert.Contains(t, debbuild, "AutoReq:        no\n")
 	assert.NotContains(t, rpm, "AutoReq")

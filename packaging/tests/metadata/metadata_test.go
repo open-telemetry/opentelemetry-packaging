@@ -33,8 +33,10 @@ import (
 
 // packagesDir returns the directory the packages under test live in.
 //
-// It defaults to the nfpm build output.
-// PACKAGES_DIR overrides it, so the same assertions can run against the rpmbuild and debbuild output of the OBS spec and catch drift between the producers.
+// PACKAGES_DIR names it: the debbuild or rpmbuild output of the OBS specs, as
+// the integration-test-deb-rebuild and integration-test-obs-rpm-rebuild targets
+// set it. There is no default, because no build writes packages anywhere else;
+// unset, the tests skip, which bare `go test ./packaging/tests/...` relies on.
 //
 // A relative override resolves against the repository root, not the working
 // directory: go test runs in the package directory, so filepath.Abs would look
@@ -43,7 +45,7 @@ func packagesDir(t *testing.T) string {
 	t.Helper()
 	dir := os.Getenv("PACKAGES_DIR")
 	if dir == "" {
-		return filepath.Join(testutil.RepoRoot(t), "build", "packages")
+		t.Skip("PACKAGES_DIR is not set; run make integration-test-deb-rebuild or make integration-test-obs-rpm-rebuild")
 	}
 	if filepath.IsAbs(dir) {
 		return dir
@@ -55,11 +57,6 @@ func packagesDir(t *testing.T) string {
 // it finds no packages, so a broken override reads as a pass, not a failure.
 func TestPackagesDir(t *testing.T) {
 	root := testutil.RepoRoot(t)
-
-	t.Run("defaults to the nfpm build output", func(t *testing.T) {
-		t.Setenv("PACKAGES_DIR", "")
-		assert.Equal(t, filepath.Join(root, "build", "packages"), packagesDir(t))
-	})
 
 	t.Run("resolves a relative override against the repository root", func(t *testing.T) {
 		t.Setenv("PACKAGES_DIR", "build/rebuild")
@@ -405,9 +402,6 @@ func TestDebPythonContents(t *testing.T) {
 // internal to debbuild: an upstream release that renamed either would leave
 // every assertion on the generated spec passing, and ship directories the
 // group can write to. Only a built package shows it.
-//
-// Run over the nfpm packages too, which get this from nfpm's own staging, so
-// that the two producers are held to the same standard.
 func TestDebPackagesAreNotGroupWritable(t *testing.T) {
 	skipIfNoDebPackages(t)
 
@@ -859,8 +853,9 @@ func TestRpmMetapackageRecommendsLanguagePackages(t *testing.T) {
 	assert.True(t, rpmDepsContain(p.Recommends(), "opentelemetry-python-autoinstrumentation1"))
 }
 
-// rpmPayloadReader opens the decompressed cpio payload of an RPM. nfpm writes
-// gzip, and rpmbuild xz or zstd depending on the distribution.
+// rpmPayloadReader opens the decompressed cpio payload of an RPM. rpmbuild
+// writes xz or zstd depending on the distribution, and gzip where a build
+// configures it.
 func rpmPayloadReader(t *testing.T, path string) *cpio.Reader {
 	t.Helper()
 	f, err := os.Open(path)
