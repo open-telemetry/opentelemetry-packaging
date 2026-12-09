@@ -45,9 +45,12 @@ COPY packaging/tests/shared/python/app.py /app/app.py
 # sitecustomize.py defaults all signals to the bundled pure-Python exporter
 # (otlp_proto_http); OTEL_EXPORTER_OTLP_PROTOCOL is set to http/protobuf by the
 # sink's Env. Shortened schedule delays get telemetry to the sink within the test
-# window, and log auto-instrumentation exports stdlib logging records as OTLP logs.
-ENV OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED=true \
-    OTEL_SERVICE_NAME=python-testapp \
+# window. The bundled opentelemetry-instrumentation-logging exports stdlib logging
+# records as OTLP logs by default. OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED
+# must stay unset: since SDK 1.46 it no longer installs the SDK's handler, yet
+# opentelemetry-instrumentation-logging still skips its own when it is "true",
+# which leaves no handler at all.
+ENV OTEL_SERVICE_NAME=python-testapp \
     OTEL_BSP_SCHEDULE_DELAY=1000 \
     OTEL_BLRP_SCHEDULE_DELAY=1000 \
     OTEL_METRIC_EXPORT_INTERVAL=1000 \

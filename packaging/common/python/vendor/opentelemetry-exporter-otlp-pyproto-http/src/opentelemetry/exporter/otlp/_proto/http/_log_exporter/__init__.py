@@ -25,7 +25,10 @@ from opentelemetry.exporter.otlp._proto.http import (
     Compression,
 )
 from opentelemetry.exporter.otlp._proto.http._common import (
+    _DEFAULT_MAX_REQUEST_SIZE,
+    RequestPayloadTooLargeError,
     _build_ssl_context,
+    _is_request_too_large,
     _is_retryable,
     _post,
 )
@@ -83,6 +86,7 @@ class OTLPLogExporter(LogRecordExporter):
         compression: Compression | None = None,
         session: object | None = None,
         *,
+        max_request_size: int | None = None,
         meter_provider: MeterProvider | None = None,
     ):
         if session is not None:
@@ -90,6 +94,9 @@ class OTLPLogExporter(LogRecordExporter):
                 "session is not supported by the pure-Python OTLP HTTP "
                 "exporter and will be ignored"
             )
+        self._max_request_size = (
+            _DEFAULT_MAX_REQUEST_SIZE if max_request_size is None else max_request_size
+        )
         self._shutdown_is_occuring = Event()
         self._endpoint = endpoint or environ.get(
             OTEL_EXPORTER_OTLP_LOGS_ENDPOINT,
@@ -180,6 +187,18 @@ class OTLPLogExporter(LogRecordExporter):
 
         with self._metrics.export_operation(len(batch)) as result:
             serialized_data = encode_logs(batch).SerializeToString()
+            if _is_request_too_large(serialized_data, self._max_request_size):
+                _logger.warning(
+                    "Dropping logs batch: serialized size %d bytes exceeds max_request_size %d bytes.",
+                    len(serialized_data),
+                    self._max_request_size,
+                )
+                result.error = RequestPayloadTooLargeError(
+                    f"Serialized logs request size {len(serialized_data)} "
+                    f"bytes exceeds max_request_size "
+                    f"{self._max_request_size} bytes."
+                )
+                return LogRecordExportResult.FAILURE
             deadline_sec = time() + self._timeout
             for retry_num in range(_MAX_RETRYS):
                 backoff_seconds = 2**retry_num * uniform(0.8, 1.2)

@@ -30,7 +30,10 @@ from opentelemetry.exporter.otlp._proto.http import (
     Compression,
 )
 from opentelemetry.exporter.otlp._proto.http._common import (
+    _DEFAULT_MAX_REQUEST_SIZE,
+    RequestPayloadTooLargeError,
     _build_ssl_context,
+    _is_request_too_large,
     _is_retryable,
     _post,
 )
@@ -104,6 +107,7 @@ class OTLPMetricExporter(MetricExporter, OTLPMetricExporterMixin):
         preferred_aggregation: dict[type, Aggregation] | None = None,
         max_export_batch_size: int | None = None,
         *,
+        max_request_size: int | None = None,
         meter_provider: MeterProvider | None = None,
     ):
         if session is not None:
@@ -111,6 +115,9 @@ class OTLPMetricExporter(MetricExporter, OTLPMetricExporterMixin):
                 "session is not supported by the pure-Python OTLP HTTP "
                 "exporter and will be ignored"
             )
+        self._max_request_size = (
+            _DEFAULT_MAX_REQUEST_SIZE if max_request_size is None else max_request_size
+        )
         self._shutdown_in_progress = Event()
         self._endpoint = endpoint or environ.get(
             OTEL_EXPORTER_OTLP_METRICS_ENDPOINT,
@@ -204,6 +211,18 @@ class OTLPMetricExporter(MetricExporter, OTLPMetricExporterMixin):
     ) -> MetricExportResult:
         with self._metrics.export_operation(num_items) as result:
             serialized_data = export_request.SerializeToString()
+            if _is_request_too_large(serialized_data, self._max_request_size):
+                _logger.warning(
+                    "Dropping metrics batch: serialized size %d bytes exceeds max_request_size %d bytes.",
+                    len(serialized_data),
+                    self._max_request_size,
+                )
+                result.error = RequestPayloadTooLargeError(
+                    f"Serialized metrics request size {len(serialized_data)} "
+                    f"bytes exceeds max_request_size "
+                    f"{self._max_request_size} bytes."
+                )
+                return MetricExportResult.FAILURE
             for retry_num in range(_MAX_RETRYS):
                 backoff_seconds = 2**retry_num * uniform(0.8, 1.2)
                 export_error: Exception | None = None
