@@ -115,11 +115,12 @@ const (
 	KindFile Kind = iota
 	// KindConfig is a configuration file.
 	KindConfig
-	// KindDir is a directory that was declared, or that a tree holds.
+	// KindDir is a directory that was declared.
 	KindDir
-	// KindImplicitDir is a parent directory no entry declared. It must exist
-	// in the staged tree, but whether a package claims it is up to the
-	// caller: most such parents belong to the distribution.
+	// KindImplicitDir is a directory no entry declared: a parent of another
+	// entry, or a directory a tree holds. It must exist in the staged tree,
+	// but whether a package claims it is up to the caller, since a tree can
+	// pass through directories the distribution owns, such as /usr/share/man.
 	KindImplicitDir
 	// KindSymlink is a symbolic link.
 	KindSymlink
@@ -153,8 +154,10 @@ func (e *Entry) sortKey() string {
 // parent directories added, and modes resolved, sorted by destination with
 // every directory before its contents.
 //
-// Two entries at one destination are an error, except that a declared
-// directory takes the place of a parent directory added implicitly.
+// Two entries at one destination are an error, a tree's entries over an
+// earlier one included, except where directories meet: a declared directory
+// takes the place of an implicit one, and an implicit one leaves a declared
+// directory in place.
 func Expand(contents Contents) ([]*Entry, error) {
 	paths := map[string]*Entry{}
 
@@ -174,7 +177,9 @@ func Expand(contents Contents) ([]*Entry, error) {
 
 func expandContent(paths map[string]*Entry, c *Content) error {
 	dst := cleanDestination(c.Destination)
-	if dst == "/" {
+	// A tree may be laid over the root directory, which is never staged
+	// itself; any other entry there would be the root.
+	if dst == "/" && c.Type != TypeTree {
 		return errors.New("destination must not be the root directory")
 	}
 
@@ -237,6 +242,9 @@ func expandTree(paths map[string]*Entry, src, dst string) error {
 			return err
 		}
 		target := path.Join(dst, filepath.ToSlash(rel))
+		if target == "/" {
+			return nil
+		}
 
 		if d.Type()&fs.ModeSymlink != 0 {
 			link, err := os.Readlink(p)
@@ -252,7 +260,7 @@ func expandTree(paths map[string]*Entry, src, dst string) error {
 		}
 		kind := KindFile
 		if d.IsDir() {
-			kind = KindDir
+			kind = KindImplicitDir
 		}
 		e := &Entry{Kind: kind, Destination: target, Mode: info.Mode() &^ Umask}
 		if !d.IsDir() {
@@ -268,9 +276,15 @@ func add(paths map[string]*Entry, e *Entry) error {
 		return err
 	}
 	if present, ok := paths[e.Destination]; ok {
-		// A declared directory takes the place of an implicit one; any other
-		// overlap means two entries claim the same path.
-		if !(e.Kind == KindDir && present.Kind == KindImplicitDir) {
+		switch {
+		case e.Kind == KindImplicitDir && present.Kind == KindDir:
+			// A directory a tree holds leaves a declared one in place.
+			return nil
+		case e.IsDir() && present.Kind == KindImplicitDir:
+			// A directory, declared or found in a tree, takes the place of
+			// an implicit one, the tree's bringing its mode from disk.
+		default:
+			// Any other overlap means two entries claim the same path.
 			return fmt.Errorf("%s is already in the payload", e.Destination)
 		}
 	}

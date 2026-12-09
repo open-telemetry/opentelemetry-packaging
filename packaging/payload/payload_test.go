@@ -43,6 +43,10 @@ func payloadFixture(t *testing.T) Contents {
 	require.NoError(t, os.MkdirAll(filepath.Join(treeDir, "empty"), 0o700))
 	require.NoError(t, os.Chmod(filepath.Join(treeDir, "empty"), 0o700))
 
+	// A tree passing through directories the distribution owns:
+	// /usr/share/man and man8 belong to the filesystem package.
+	write("share/man/man8/vendor.8.gz", "man", 0o644)
+
 	so := write("libotelinject.so", "so", 0o600)
 	conf := write("injector.conf", "conf", 0o600)
 	unmoded := write("unmoded", "x", 0o666)
@@ -51,6 +55,7 @@ func payloadFixture(t *testing.T) Contents {
 
 	return Contents{
 		Tree(treeDir, "/usr/lib/opentelemetry/nodejs"),
+		Tree(filepath.Join(dir, "share"), "/usr/share"),
 		RegularFile(write("register.js", "register", 0o600), "/usr/lib/opentelemetry/nodejs/register.js", 0o644),
 		RegularFile(so, "/usr/lib/opentelemetry/injector/libotelinject.so", 0o755),
 		RegularFile(unmoded, "/usr/lib/opentelemetry/injector/unmoded", 0),
@@ -67,7 +72,28 @@ func payloadFixture(t *testing.T) Contents {
 //
 // TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
 func TestExpandMatchesNfpm(t *testing.T) {
-	contents := payloadFixture(t)
+	assertMatchesNfpm(t, payloadFixture(t))
+}
+
+// A tree laid over the root directory installs what it holds, never the root.
+//
+// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
+func TestExpandRootTreeMatchesNfpm(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{"usr/lib/opentelemetry/acme/agent.jar", "etc/opentelemetry/acme/acme.conf"} {
+		p := filepath.Join(root, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte("x"), 0o644))
+	}
+	assertMatchesNfpm(t, Contents{Tree(root, "/")})
+}
+
+// assertMatchesNfpm checks that Expand gives the same paths, kinds, sources,
+// and modes as nfpm's preparation of contents for each packager.
+//
+// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
+func assertMatchesNfpm(t *testing.T, contents Contents) {
+	t.Helper()
 
 	got, err := Expand(contents)
 	require.NoError(t, err)
@@ -92,7 +118,15 @@ func TestExpandMatchesNfpm(t *testing.T) {
 				require.True(t, ok, "unexpected nfpm type %q", want.Type)
 
 				assert.Equal(t, strings.TrimSuffix(want.Destination, "/"), e.Destination, "entry %d", i)
-				assert.Equal(t, kind, e.Kind, "kind of %s", e.Destination)
+				// nfpm claims a tree's directories unless they are on its
+				// list of distribution directories; Expand leaves every one
+				// implicit for the staging to decide, so a directory only
+				// has to be a directory on both sides.
+				if kind == KindDir || kind == KindImplicitDir {
+					assert.True(t, e.IsDir(), "%s must be a directory", e.Destination)
+				} else {
+					assert.Equal(t, kind, e.Kind, "kind of %s", e.Destination)
+				}
 				switch e.Kind {
 				case KindFile, KindConfig, KindSymlink:
 					assert.Equal(t, want.Source, e.Source, "source of %s", e.Destination)
@@ -152,10 +186,11 @@ func TestExpand(t *testing.T) {
 	assert.Equal(t, KindImplicitDir, get("/usr/lib/opentelemetry/injector").Kind)
 	assert.Equal(t, fs.FileMode(0o755), get("/usr/lib/opentelemetry/injector").Mode)
 
-	// A declared directory, and the tree's own directories, are explicit,
-	// with the tree keeping its modes less the umask.
+	// A declared directory is explicit. A tree's directories are implicit,
+	// leaving their claim to the caller, and keep their modes less the umask.
 	assert.Equal(t, KindDir, get("/etc/opentelemetry/injector/conf.d").Kind)
-	assert.Equal(t, KindDir, get("/usr/lib/opentelemetry/nodejs").Kind)
+	assert.Equal(t, KindImplicitDir, get("/usr/lib/opentelemetry/nodejs").Kind)
+	assert.Equal(t, KindImplicitDir, get("/usr/share/man/man8").Kind)
 	assert.Equal(t, 0o775|fs.ModeDir, get("/usr/lib/opentelemetry/nodejs/node_modules/pkg").Mode)
 	assert.Equal(t, 0o700|fs.ModeDir, get("/usr/lib/opentelemetry/nodejs/empty").Mode)
 	assert.Equal(t, fs.FileMode(0o664), get("/usr/lib/opentelemetry/nodejs/node_modules/pkg/index.js").Mode)

@@ -118,6 +118,46 @@ func TestStageOwnsOnlyItsOwnDirectories(t *testing.T) {
 	}
 }
 
+// A tree claims the directories it brings, but not those the distribution
+// owns that it passes through, such as the man page sections.
+func TestStageTreeOwnsOnlyItsOwnDirectories(t *testing.T) {
+	share := t.TempDir()
+	for _, rel := range []string{
+		"man/man8/opentelemetry-acme.8.gz",
+		"doc/opentelemetry-acme/README.md",
+	} {
+		p := filepath.Join(share, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte("x"), 0o644))
+	}
+	agent := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(agent, "lib"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(agent, "lib", "agent.jar"), []byte("x"), 0o644))
+
+	_, lines := stageFixture(t, Contents{
+		tree(share, "/usr/share"),
+		tree(agent, installDir+"/acme"),
+	})
+
+	dirs := map[string]bool{}
+	for _, line := range lines {
+		if after, ok := strings.CutPrefix(line, "%dir "); ok {
+			dirs[after[strings.LastIndex(after, " ")+1:]] = true
+		}
+	}
+
+	for _, own := range []string{
+		installDir + "/acme", installDir + "/acme/lib", "/usr/share/doc/opentelemetry-acme",
+	} {
+		assert.True(t, dirs[own], "%s comes with the tree and must be owned", own)
+	}
+	for _, distroDir := range []string{
+		"/usr/share", "/usr/share/doc", "/usr/share/man", "/usr/share/man/man8",
+	} {
+		assert.False(t, dirs[distroDir], "%s belongs to the distribution and must not be owned", distroDir)
+	}
+}
+
 func TestIsOwnedDir(t *testing.T) {
 	owned := []string{
 		installDir,
