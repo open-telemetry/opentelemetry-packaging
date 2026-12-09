@@ -27,13 +27,13 @@ func fixtureComponent(t *testing.T, rel Relations) Component {
 		Description: "Fixture package",
 		Noarch:      true,
 		Relations:   rel,
-		ContentsFunc: func(Config) (files.Contents, func(), error) {
+		ContentsFunc: func(Config) (Contents, func(), error) {
 			dir := t.TempDir()
 			payload := filepath.Join(dir, "payload")
 			if err := os.WriteFile(payload, []byte("payload\n"), 0o644); err != nil {
 				return nil, nil, err
 			}
-			return files.Contents{
+			return Contents{
 				RegularFile(payload, "/usr/lib/opentelemetry/fixture/payload", 0o644),
 			}, func() {}, nil
 		},
@@ -163,12 +163,31 @@ func TestContentHelperAliases(t *testing.T) {
 	assert.Equal(t, directory("d"), Directory("d"))
 	assert.Equal(t, tree("s", "d"), Tree("s", "d"))
 
-	// The nfpm types carry the packaging semantics, so pin them too.
-	assert.Equal(t, "config|noreplace", ConfigFile("s", "d").Type)
-	assert.Equal(t, os.FileMode(0o644), os.FileMode(ConfigFile("s", "d").FileInfo.Mode))
-	assert.Equal(t, "dir", Directory("d").Type)
-	assert.Equal(t, os.FileMode(0o755), os.FileMode(Directory("d").FileInfo.Mode))
-	assert.Equal(t, "tree", Tree("s", "d").Type)
+	// The types carry the packaging semantics, so pin them too.
+	assert.Equal(t, TypeConfig, ConfigFile("s", "d").Type)
+	assert.Equal(t, os.FileMode(0o644), ConfigFile("s", "d").Mode)
+	assert.Equal(t, TypeDir, Directory("d").Type)
+	assert.Equal(t, os.FileMode(0o755), Directory("d").Mode)
+	assert.Equal(t, TypeTree, Tree("s", "d").Type)
+}
+
+// TestNfpmContents pins the nfpm entries Component.Info hands to nfpm to the
+// ones the helpers built when they returned nfpm types, so the nfpm packages
+// stay as they were.
+func TestNfpmContents(t *testing.T) {
+	got := nfpmContents(Contents{
+		ConfigFile("c", "/etc/c"),
+		RegularFile("f", "/usr/f", 0o755),
+		Directory("/etc/d"),
+		Tree("t", "/usr/t"),
+	})
+	want := files.Contents{
+		{Source: "c", Destination: "/etc/c", Type: "config|noreplace", FileInfo: &files.ContentFileInfo{Mode: 0o644}},
+		{Source: "f", Destination: "/usr/f", FileInfo: &files.ContentFileInfo{Mode: 0o755}},
+		{Destination: "/etc/d", Type: "dir", FileInfo: &files.ContentFileInfo{Mode: 0o755}},
+		{Source: "t", Destination: "/usr/t", Type: "tree"},
+	}
+	assert.Equal(t, want, got)
 }
 
 // TestGenerateManPageArbitraryTemplate covers a vendor naming its man pages

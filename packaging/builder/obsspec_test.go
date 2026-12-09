@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/goreleaser/nfpm/v2"
-	"github.com/goreleaser/nfpm/v2/files"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -288,8 +287,8 @@ func TestStageOBSWritesAFileListPerFormat(t *testing.T) {
 		Name:        "fixture",
 		PackageName: "opentelemetry-fixture",
 		Description: "fixture",
-		ContentsFunc: func(Config) (files.Contents, func(), error) {
-			return files.Contents{
+		ContentsFunc: func(Config) (Contents, func(), error) {
+			return Contents{
 				regularFile(src, injectorInstallDir+"/libotelinject.so", 0o755),
 				configFile(conf, injectorConfigDir+"/injector.conf"),
 			}, func() {}, nil
@@ -365,8 +364,8 @@ func obsFixtureComponent(t *testing.T, noarch bool) Component {
 		PackageName: "opentelemetry-fixture",
 		Description: "fixture",
 		Noarch:      noarch,
-		ContentsFunc: func(cfg Config) (files.Contents, func(), error) {
-			return files.Contents{
+		ContentsFunc: func(cfg Config) (Contents, func(), error) {
+			return Contents{
 				regularFile(src, installDir+"/fixture/"+cfg.Arch+".bin", 0o755),
 			}, func() {}, nil
 		},

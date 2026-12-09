@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/goreleaser/nfpm/v2/files"
 )
 
 // Architectures are the target architectures package builds support. Callers
@@ -200,7 +198,7 @@ opentelemetry-*-autoinstrumentation packages instead to cover only the
 languages a host actually runs.`
 )
 
-func injectorContents(cfg Config) (files.Contents, func(), error) {
+func injectorContents(cfg Config) (Contents, func(), error) {
 	staging, err := os.MkdirTemp("", "otel-injector-*")
 	if err != nil {
 		return nil, nil, err
@@ -219,7 +217,7 @@ func injectorContents(cfg Config) (files.Contents, func(), error) {
 
 	commonDir := filepath.Join(cfg.PackagingDir, "common")
 
-	return files.Contents{
+	return Contents{
 		regularFile(soPath, injectorInstallDir+"/libotelinject.so", 0o755),
 		configFile(filepath.Join(commonDir, "injector", "injector.conf"), injectorConfigDir+"/injector.conf"),
 		configFile(filepath.Join(commonDir, "injector", "default_env.conf"), injectorConfigDir+"/default_env.conf"),
@@ -229,7 +227,7 @@ func injectorContents(cfg Config) (files.Contents, func(), error) {
 	}, cleanup, nil
 }
 
-func javaContents(cfg Config) (files.Contents, func(), error) {
+func javaContents(cfg Config) (Contents, func(), error) {
 	staging, err := os.MkdirTemp("", "otel-java-*")
 	if err != nil {
 		return nil, nil, err
@@ -248,7 +246,7 @@ func javaContents(cfg Config) (files.Contents, func(), error) {
 
 	commonDir := filepath.Join(cfg.PackagingDir, "common")
 
-	return files.Contents{
+	return Contents{
 		regularFile(jarPath, javaInstallDir+"/opentelemetry-javaagent.jar", 0o644),
 		configFile(filepath.Join(commonDir, "java", "otel-config.yaml"), javaConfigDir+"/otel-config.yaml"),
 		regularFile(filepath.Join(commonDir, "java", "injector.conf"), injectorConfigDir+"/conf.d/java.conf", 0o644),
@@ -257,7 +255,7 @@ func javaContents(cfg Config) (files.Contents, func(), error) {
 	}, cleanup, nil
 }
 
-func nodejsContents(cfg Config) (files.Contents, func(), error) {
+func nodejsContents(cfg Config) (Contents, func(), error) {
 	staging, err := os.MkdirTemp("", "otel-nodejs-*")
 	if err != nil {
 		return nil, nil, err
@@ -275,7 +273,7 @@ func nodejsContents(cfg Config) (files.Contents, func(), error) {
 
 	commonDir := filepath.Join(cfg.PackagingDir, "common")
 
-	return files.Contents{
+	return Contents{
 		tree(filepath.Join(staging, "nodejs"), nodejsInstallDir),
 		regularFile(filepath.Join(commonDir, "nodejs", "register.js"), nodejsInstallDir+"/register.js", 0o644),
 		configFile(filepath.Join(commonDir, "nodejs", "otel-config.yaml"), nodejsConfigDir+"/otel-config.yaml"),
@@ -285,7 +283,7 @@ func nodejsContents(cfg Config) (files.Contents, func(), error) {
 	}, cleanup, nil
 }
 
-func dotnetContents(cfg Config) (files.Contents, func(), error) {
+func dotnetContents(cfg Config) (Contents, func(), error) {
 	staging, err := os.MkdirTemp("", "otel-dotnet-*")
 	if err != nil {
 		return nil, nil, err
@@ -307,7 +305,7 @@ func dotnetContents(cfg Config) (files.Contents, func(), error) {
 
 	commonDir := filepath.Join(cfg.PackagingDir, "common")
 
-	return files.Contents{
+	return Contents{
 		tree(dotnetDir, dotnetInstallDir),
 		configFile(filepath.Join(commonDir, "dotnet", "otel-config.yaml"), dotnetConfigDir+"/otel-config.yaml"),
 		regularFile(filepath.Join(commonDir, "dotnet", "injector.conf"), injectorConfigDir+"/conf.d/dotnet.conf", 0o644),
@@ -316,7 +314,7 @@ func dotnetContents(cfg Config) (files.Contents, func(), error) {
 	}, cleanup, nil
 }
 
-func pythonContents(cfg Config) (files.Contents, func(), error) {
+func pythonContents(cfg Config) (Contents, func(), error) {
 	// sitecustomize.py invokes this validator when OTEL_CONFIG_FILE is set, so
 	// that a broken declarative configuration self-deactivates instrumentation
 	// instead of crashing the SDK's file configurator. It is cross-compiled
@@ -371,7 +369,7 @@ func pythonContents(cfg Config) (files.Contents, func(), error) {
 		return nil, cleanup, err
 	}
 
-	return files.Contents{
+	return Contents{
 		// The injector resolves the agent path as <prefix>/<libc> (the same scheme
 		// as .NET), so the bundle installs under a glibc/ subdirectory while the
 		// conf.d prefix stays pythonInstallDir. The bundled wheels are glibc
@@ -389,7 +387,7 @@ func pythonContents(cfg Config) (files.Contents, func(), error) {
 	}, cleanup, nil
 }
 
-func metaContents(cfg Config) (files.Contents, func(), error) {
+func metaContents(cfg Config) (Contents, func(), error) {
 	staging, err := os.MkdirTemp("", "otel-meta-*")
 	if err != nil {
 		return nil, nil, err
@@ -401,7 +399,7 @@ func metaContents(cfg Config) (files.Contents, func(), error) {
 		return nil, cleanup, err
 	}
 
-	return files.Contents{
+	return Contents{
 		regularFile(readmePath, "/usr/share/doc/opentelemetry/README", 0o644),
 	}, cleanup, nil
 }

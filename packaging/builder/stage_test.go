@@ -9,14 +9,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/goreleaser/nfpm/v2/files"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // stageFixture stages a component whose payload is written by the test itself,
 // so no upstream artifact is downloaded.
-func stageFixture(t *testing.T, contents files.Contents) (root string, lines []string) {
+func stageFixture(t *testing.T, contents Contents) (root string, lines []string) {
 	t.Helper()
 
 	root = t.TempDir()
@@ -26,7 +25,7 @@ func stageFixture(t *testing.T, contents files.Contents) (root string, lines []s
 		Name:        "fixture",
 		PackageName: "opentelemetry-fixture",
 		Description: "fixture",
-		ContentsFunc: func(Config) (files.Contents, func(), error) {
+		ContentsFunc: func(Config) (Contents, func(), error) {
 			return contents, func() {}, nil
 		},
 	}
@@ -55,7 +54,7 @@ func writeSource(t *testing.T, name, content string) string {
 func TestStageCopiesPayloadWithPackageMode(t *testing.T) {
 	src := writeSource(t, "libotelinject.so", "payload")
 
-	root, lines := stageFixture(t, files.Contents{
+	root, lines := stageFixture(t, Contents{
 		regularFile(src, injectorInstallDir+"/libotelinject.so", 0o755),
 	})
 
@@ -75,7 +74,7 @@ func TestStageCopiesPayloadWithPackageMode(t *testing.T) {
 func TestStageMarksConfigFilesNoReplace(t *testing.T) {
 	src := writeSource(t, "injector.conf", "key=value\n")
 
-	_, lines := stageFixture(t, files.Contents{
+	_, lines := stageFixture(t, Contents{
 		configFile(src, injectorConfigDir+"/injector.conf"),
 	})
 
@@ -88,7 +87,7 @@ func TestStageMarksConfigFilesNoReplace(t *testing.T) {
 func TestStageOwnsOnlyItsOwnDirectories(t *testing.T) {
 	src := writeSource(t, "README.md", "docs\n")
 
-	_, lines := stageFixture(t, files.Contents{
+	_, lines := stageFixture(t, Contents{
 		regularFile(src, javaInstallDir+"/opentelemetry-javaagent.jar", 0o644),
 		regularFile(src, "/usr/share/man/man8/opentelemetry-java.8.gz", 0o644),
 		regularFile(src, "/usr/share/doc/opentelemetry-java-autoinstrumentation/README.md", 0o644),
@@ -151,7 +150,7 @@ func TestStageFileListCoversEveryStagedFile(t *testing.T) {
 
 	src := writeSource(t, "otel-config.yaml", "config\n")
 
-	root, lines := stageFixture(t, files.Contents{
+	root, lines := stageFixture(t, Contents{
 		tree(payloadDir, dotnetInstallDir),
 		configFile(src, dotnetConfigDir+"/otel-config.yaml"),
 	})
@@ -189,9 +188,9 @@ func TestStageRejectsUnsupportedContentType(t *testing.T) {
 	comp := Component{
 		Name:        "fixture",
 		PackageName: "opentelemetry-fixture",
-		ContentsFunc: func(Config) (files.Contents, func(), error) {
-			return files.Contents{
-				{Source: "/dev/null", Destination: installDir + "/ghost", Type: files.TypeRPMGhost},
+		ContentsFunc: func(Config) (Contents, func(), error) {
+			return Contents{
+				{Source: "/dev/null", Destination: installDir + "/unknown", Type: ContentType(99)},
 			}, func() {}, nil
 		},
 	}
