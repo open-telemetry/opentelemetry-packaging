@@ -9,6 +9,7 @@ on:
     branches: [main]
     paths:
       - pkg/mirror/site/**
+      - pkg/mirror/site.go
   workflow_call:
     inputs:
       dry_run:
