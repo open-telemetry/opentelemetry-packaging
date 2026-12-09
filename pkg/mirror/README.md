@@ -3,6 +3,13 @@
 `cmd/repo-mirror` verifies the stable repositories published by OBS and copies them to Cloudflare R2 without changing the signed bytes.
 `pkg/mirror` contains the origin verifier, sync planner, conditional S3 writer, metadata backups, and retention logic.
 The only generated repository file is `rpm/opentelemetry.repo`, which points at the configured public mirror and enables package and metadata signature checks.
+The mirror also renders standalone HTML landing pages from the templates in [`site/`](site): `index.html` at the bucket root for every repository, and `<repository>/index.html` for each one.
+
+To review the pages locally, render them without network access or credentials:
+
+```sh
+MIRROR_BASE_URL=https://packages.opentelemetry.io MIRROR_REPOS=debian,ubuntu,rpm go run ./cmd/repo-mirror -render-site build/site
+```
 
 ## Configuration
 
@@ -53,6 +60,9 @@ All packages upload first, using single-part conditional puts with their verifie
 Metadata follows in key, index, and signed-entry-point order, guarded by the ETags read during planning, and with `Cache-Control: no-cache` so the CDN revalidates it on every request.
 An interrupted package upload is reused only when its stored hash and size match; a metadata conflict stops the run for a new plan.
 The release runbook documents [recovery and rollback](../../RELEASING.md#mirroring-to-r2).
+
+The landing pages are compared with the bucket on every run, including runs with no repository changes, and written last with the same ETag conditions as metadata.
+They set `Cache-Control: public, max-age=3600`, because a stale page, unlike stale metadata, breaks nothing.
 
 The publication wait polls the OBS API for the state of every repository and architecture of `MIRROR_OBS_PROJECT`.
 The origin is fetched once, after all configured repositories are published and none is marked dirty.

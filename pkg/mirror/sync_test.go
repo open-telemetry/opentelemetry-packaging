@@ -120,12 +120,18 @@ func TestSyncWaitWithNoReleaseIsSuccessful(t *testing.T) {
 	source := sourceForTest(t, origin.URL, origin.URL)
 	source.fingerprint = hex.EncodeToString(key.PrimaryKey.Fingerprint)
 	store := storeForSnapshots(&Snapshot{Repository: "debian", Metadata: files})
+	pages, err := SitePages("https://packages.example.org", []string{"debian"})
+	require.NoError(t, err)
+	for key, data := range pages {
+		store.objects[key] = Object{Data: data, ETag: `"` + key + `"`}
+	}
 	result, err := Sync(t.Context(), source, store, SyncOptions{
 		Repositories: []string{"debian"}, BaseURL: "https://packages.example.org", Snapshots: 2,
 		Wait: time.Minute, PollInterval: time.Second, Publication: &fakePublication{publishAt: 1},
 	})
 	require.NoError(t, err)
 	require.Zero(t, result.Metadata)
+	require.Zero(t, result.Pages)
 	require.Empty(t, store.events)
 }
 

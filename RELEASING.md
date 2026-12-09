@@ -96,6 +96,7 @@ The [mirror workflow](.github/workflows/mirror.yml) publishes the signed OBS `de
 It copies the original metadata and packages and generates `rpm/opentelemetry.repo` with both package and repository signature checks enabled.
 After publication, users can fetch the file at `https://packages.opentelemetry.io/rpm/opentelemetry.repo`, which redirects to the same path on the CDN.
 The `baseurl` and `gpgkey` entries inside the file also use `https://packages.opentelemetry.io`.
+Every run also writes the [landing pages](docs/design/package-publishing.md#landing-pages) when they differ from the bucket, and a push to `main` that changes `pkg/mirror/site/` runs the workflow for that reason alone.
 
 The workflow uses the repository secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_ENDPOINT`, and the `OBS_USERNAME` and `OBS_PASSWORD` that the OBS workflow already uses.
 The token needs Object Read & Write access to the mirror bucket only; no Cloudflare cache-management token is needed.

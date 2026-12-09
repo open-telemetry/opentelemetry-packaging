@@ -13,6 +13,8 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/open-telemetry/opentelemetry-packaging/pkg/mirror"
@@ -23,6 +25,7 @@ func main() {
 	config := mirror.ConfigFromEnv()
 	fs := flag.NewFlagSet("repo-mirror", flag.ContinueOnError)
 	mirror.MountConfigFlags(config, fs)
+	renderSite := fs.String("render-site", "", "Write the landing pages for MIRROR_BASE_URL and MIRROR_REPOS to this directory and exit, without network access")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return
@@ -31,6 +34,12 @@ func main() {
 	}
 	if fs.NArg() != 0 {
 		log.Fatal("error: unexpected positional arguments")
+	}
+	if *renderSite != "" {
+		if err := writeSite(*renderSite, config); err != nil {
+			log.Fatalf("error: %v", err)
+		}
+		return
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -43,6 +52,30 @@ func main() {
 	if err := writeSummary(result); err != nil {
 		log.Fatalf("error: %v", err)
 	}
+}
+
+// writeSite renders the landing pages for local review, at the paths they
+// have in the bucket.
+func writeSite(dir string, config *mirror.Config) error {
+	var repos []string
+	for repo := range strings.SplitSeq(config.Repositories, ",") {
+		repos = append(repos, strings.TrimSpace(repo))
+	}
+	pages, err := mirror.SitePages(config.BaseURL, repos)
+	if err != nil {
+		return err
+	}
+	for key, data := range pages {
+		path := filepath.Join(dir, filepath.FromSlash(key))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			return err
+		}
+		log.Printf("wrote %s", path)
+	}
+	return nil
 }
 
 func writeSummary(result *mirror.Result) error {

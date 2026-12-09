@@ -44,6 +44,7 @@ type Result struct {
 	Metadata     int
 	Pruned       int
 	Removed      int
+	Pages        int
 }
 
 // WriteSummary writes a short GitHub-compatible job summary.
@@ -52,7 +53,7 @@ func (r Result) WriteSummary(w io.Writer) error {
 	if r.DryRun {
 		mode = "Dry run"
 	}
-	_, err := fmt.Fprintf(w, "## Repository mirror\n\n%s: %d repositories, %d new packages, %d changed metadata files, %d snapshot objects to prune, %d unlisted packages retained.\n", mode, r.Repositories, r.Packages, r.Metadata, r.Pruned, r.Removed)
+	_, err := fmt.Fprintf(w, "## Repository mirror\n\n%s: %d repositories, %d new packages, %d changed metadata files, %d changed pages, %d snapshot objects to prune, %d unlisted packages retained.\n", mode, r.Repositories, r.Packages, r.Metadata, r.Pages, r.Pruned, r.Removed)
 	return err
 }
 
@@ -79,6 +80,10 @@ func Sync(ctx context.Context, source *Source, store Store, options SyncOptions)
 			return nil, fmt.Errorf("invalid or duplicate repository %q", repo)
 		}
 		seen[repo] = struct{}{}
+	}
+	pages, err := SitePages(options.BaseURL, options.Repositories)
+	if err != nil {
+		return nil, err
 	}
 	if err := waitForPublication(ctx, options); err != nil {
 		return nil, err
@@ -132,7 +137,15 @@ func Sync(ctx context.Context, source *Source, store Store, options SyncOptions)
 	for _, key := range publication.PruneKeys {
 		publication.log("snapshot object to prune: %s", key)
 	}
-	if !plan.Changed() {
+	siteUpdates, err := planSite(ctx, store, pages)
+	if err != nil {
+		return nil, err
+	}
+	result.Pages = len(siteUpdates)
+	for _, update := range siteUpdates {
+		publication.log("changed page: %s", update.Key)
+	}
+	if !plan.Changed() && len(siteUpdates) == 0 {
 		publication.log("nothing new; no bucket writes")
 		return result, nil
 	}
@@ -140,7 +153,12 @@ func Sync(ctx context.Context, source *Source, store Store, options SyncOptions)
 		publication.log("dry run complete; no bucket writes")
 		return result, nil
 	}
-	if err := publication.Apply(ctx, store); err != nil {
+	if plan.Changed() {
+		if err := publication.Apply(ctx, store); err != nil {
+			return nil, err
+		}
+	}
+	if err := publishSite(ctx, store, siteUpdates, options.Logf); err != nil {
 		return nil, err
 	}
 	return result, nil
