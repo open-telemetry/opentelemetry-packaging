@@ -3,10 +3,12 @@
 
 # Makefile for orchestrating OpenTelemetry Linux package builds.
 #
-# Packages are built using nfpm (via Go), not FPM or Docker. The only external
-# tool required for package creation is Go itself. Upstream artifacts
-# (libotelinject.so, Java agent, Node.js agent, .NET agent) are fetched as
-# pre-built releases during the build step (npm is needed for Node.js).
+# Packages are built the way the Open Build Service (OBS) builds them: Go writes
+# a spec and a source archive with the staged payload per component (the OBS
+# sources), and debbuild or rpmbuild builds the spec in a container. Upstream
+# artifacts (libotelinject.so, Java agent, Node.js agent, .NET agent, Python
+# wheels) are fetched as pre-built releases while the sources are written (npm
+# is needed for Node.js, pip for Python).
 
 SHELL = /bin/bash
 .SHELLFLAGS = -o pipefail -c
@@ -14,10 +16,6 @@ SHELL = /bin/bash
 # ============================================================================
 # Variables
 # ============================================================================
-
-# Package version. Derived from the latest git tag if available, otherwise
-# falls back to a development placeholder.
-VERSION ?= $(patsubst v%,%,$(shell git describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null || echo "0.0.0-dev"))
 
 # Target CPU architecture (amd64 or arm64).
 ARCH ?= amd64
@@ -28,19 +26,20 @@ ARCH ?= amd64
 # package installation fails against amd64 packages.
 export ARCH
 
-# Directory where built packages (.deb, .rpm) are placed.
-OUTPUT_DIR ?= build/packages
-
 # Container engine (auto-detects podman or docker).
 CONTAINER_ENGINE ?= $(shell command -v podman 2>/dev/null || command -v docker 2>/dev/null)
 
 # Directory for local APT/YUM repos used in integration testing.
 LOCAL_REPO_DIR := $(CURDIR)/build/local-repo
 
+# Upstream version pin of the injector, the package the lifecycle tests upgrade.
+# Read the way cmd/package-metadata reads it, without a go run on every make
+# invocation.
+INJECTOR_VERSION := $(shell sed -n 's/^v\{0,1\}\([0-9][^[:space:]]*\)[[:space:]]*$$/\1/p' packaging/common/injector/release.txt)
+
 # Synthetic higher version for the upgrade lifecycle tests. Appending ".1"
-# sorts higher than VERSION under both dpkg and rpm version comparison, for
-# the dev placeholder and for real tag versions alike.
-NEXT_VERSION ?= $(VERSION).1
+# sorts higher than INJECTOR_VERSION under both dpkg and rpm version comparison.
+NEXT_VERSION ?= $(INJECTOR_VERSION).1
 
 # Export NEXT_VERSION so the lifecycle tests can assert the upgraded version.
 export NEXT_VERSION
@@ -65,7 +64,7 @@ IMAGE_REF = ghcr.io/open-telemetry/opentelemetry-packaging/$(IMAGE_PACKAGE):$(IM
 IMAGE_CONTEXT = build/images/$*
 
 # ============================================================================
-# Package Build Targets (nfpm, pure Go)
+# Build tools
 # ============================================================================
 
 # Cross-compiles the otel-config-check validator that ships inside the Python
@@ -83,26 +82,6 @@ IMAGE_CONTEXT = build/images/$*
 otel-config-check:
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -trimpath -buildvcs=false -o build/bin/otel-config-check-$(ARCH) ./cmd/otel-config-check
 
-.PHONY: deb-package-%
-deb-package-%: otel-config-check
-	go run ./cmd/build-packages -version $(VERSION) -arch $(ARCH) -format deb -component $* -output $(OUTPUT_DIR)
-
-.PHONY: deb-packages
-deb-packages: otel-config-check
-	go run ./cmd/build-packages -version $(VERSION) -arch $(ARCH) -format deb -output $(OUTPUT_DIR)
-
-.PHONY: rpm-package-%
-rpm-package-%: otel-config-check
-	go run ./cmd/build-packages -version $(VERSION) -arch $(ARCH) -format rpm -component $* -output $(OUTPUT_DIR)
-
-.PHONY: rpm-packages
-rpm-packages: otel-config-check
-	go run ./cmd/build-packages -version $(VERSION) -arch $(ARCH) -format rpm -output $(OUTPUT_DIR)
-
-.PHONY: packages
-packages: otel-config-check
-	go run ./cmd/build-packages -version $(VERSION) -arch $(ARCH) -format all -output $(OUTPUT_DIR)
-
 # ============================================================================
 # Package images
 # ============================================================================
@@ -115,11 +94,12 @@ images:
 		$(MAKE) image-$$component; \
 	done
 
-image-packages-%: otel-config-check
+# The image holds what OBS ships: the component's DEB, built from its OBS
+# sources with debbuild. The sources stay in build/obs-sources-<component>,
+# outside the image context that CI uploads.
+image-packages-%:
 	go run ./cmd/package-metadata -component $*
-	rm -rf "$(IMAGE_CONTEXT)/$(ARCH)"
-	go run ./cmd/build-packages -version $(IMAGE_VERSION) -arch "$(ARCH)" -format deb \
-		-component $* -output "$(IMAGE_CONTEXT)/$(ARCH)"
+	$(MAKE) --no-print-directory deb-package-$* COMPONENT_DEB_OUTPUT_DIR=$(CURDIR)/$(IMAGE_CONTEXT)/$(ARCH)
 
 image-%: image-packages-%
 	$(CONTAINER_ENGINE) build --platform "linux/$(ARCH)" \
@@ -218,8 +198,7 @@ deb-rebuild-container:
 		$(DEB_REBUILD_IMAGE) \
 		/scripts/debbuild-rebuild.sh /sources /out $(DEBBUILD_VERSION)
 
-# Runs the metadata tests over the debbuild output, the same assertions the
-# nfpm packages answer, so that the two producers cannot drift apart unnoticed.
+# Runs the metadata tests over the debbuild output.
 .PHONY: integration-test-deb-rebuild
 integration-test-deb-rebuild: deb-rebuild-container
 	PACKAGES_DIR=$(DEB_REBUILD_OUTPUT_DIR) go test -v -timeout 5m -run TestDeb ./packaging/tests/metadata/
@@ -250,14 +229,58 @@ integration-test-obs-rpm-rebuild: obs-rpm-rebuild-container
 	PACKAGES_DIR=$(RPM_REBUILD_OUTPUT_DIR) go test -v -timeout 5m -run TestRpm ./packaging/tests/metadata/
 
 # ============================================================================
+# Packages
+# ============================================================================
+
+# Shortcuts that build the DEB and RPM packages the way OBS does: write the OBS
+# sources, then build their specs with debbuild or rpmbuild in a container. The
+# packages land in $(DEB_REBUILD_OUTPUT_DIR) and $(RPM_REBUILD_OUTPUT_DIR), where
+# the local test repositories pick them up.
+#
+# The rebuild runs in the recipe rather than as a second prerequisite: make -j
+# would otherwise start it before the sources it builds exist.
+.PHONY: packages
+packages: deb-packages rpm-packages
+
+.PHONY: deb-packages
+deb-packages: obs-sources
+	$(MAKE) --no-print-directory deb-rebuild-container
+
+.PHONY: rpm-packages
+rpm-packages: obs-sources
+	$(MAKE) --no-print-directory obs-rpm-rebuild-container
+
+# One component. The rebuild containers build every spec in their sources
+# directory and empty their output directory first, so a component gets
+# directories of its own and leaves the full build alone.
+COMPONENT_SOURCES_DIR = build/obs-sources-$*
+COMPONENT_DEB_OUTPUT_DIR ?= $(CURDIR)/build/deb-rebuild-$*
+COMPONENT_RPM_OUTPUT_DIR ?= $(CURDIR)/build/rpm-rebuild-$*
+
+.PHONY: deb-package-%
+deb-package-%:
+	@rm -rf $(COMPONENT_SOURCES_DIR)
+	$(MAKE) --no-print-directory obs-sources-$* OBS_SOURCES_DIR=$(COMPONENT_SOURCES_DIR)
+	$(MAKE) --no-print-directory deb-rebuild-container OBS_SOURCES_DIR=$(COMPONENT_SOURCES_DIR) \
+		DEB_REBUILD_OUTPUT_DIR=$(COMPONENT_DEB_OUTPUT_DIR)
+
+.PHONY: rpm-package-%
+rpm-package-%:
+	@rm -rf $(COMPONENT_SOURCES_DIR)
+	$(MAKE) --no-print-directory obs-sources-$* OBS_SOURCES_DIR=$(COMPONENT_SOURCES_DIR)
+	$(MAKE) --no-print-directory obs-rpm-rebuild-container OBS_SOURCES_DIR=$(COMPONENT_SOURCES_DIR) \
+		RPM_REBUILD_OUTPUT_DIR=$(COMPONENT_RPM_OUTPUT_DIR)
+
+# ============================================================================
 # Local Package Repositories for Testing
 # ============================================================================
 
 .PHONY: local-apt-repo
-local-apt-repo: deb-packages
+local-apt-repo:
+	$(call require-packages,$(DEB_REBUILD_OUTPUT_DIR),deb,deb-packages)
 	@echo "Creating local APT repository in $(LOCAL_REPO_DIR)/apt"
 	@mkdir -p $(LOCAL_REPO_DIR)/apt/pool
-	@cp $(OUTPUT_DIR)/*.deb $(LOCAL_REPO_DIR)/apt/pool/
+	@cp $(DEB_REBUILD_OUTPUT_DIR)/*.deb $(LOCAL_REPO_DIR)/apt/pool/
 	@$(CONTAINER_ENGINE) run --rm --platform linux/$(ARCH) \
 		-v $(LOCAL_REPO_DIR)/apt:/repo \
 		-v $(CURDIR)/packaging/repo:/scripts:ro \
@@ -274,10 +297,11 @@ local-apt-repo: deb-packages
 	@echo "  apt-get install opentelemetry"
 
 .PHONY: local-rpm-repo
-local-rpm-repo: rpm-packages
+local-rpm-repo:
+	$(call require-packages,$(RPM_REBUILD_OUTPUT_DIR),rpm,rpm-packages)
 	@echo "Creating local RPM repository in $(LOCAL_REPO_DIR)/rpm"
 	@mkdir -p $(LOCAL_REPO_DIR)/rpm/packages
-	@cp $(OUTPUT_DIR)/*.rpm $(LOCAL_REPO_DIR)/rpm/packages/
+	@cp $(RPM_REBUILD_OUTPUT_DIR)/*.rpm $(LOCAL_REPO_DIR)/rpm/packages/
 	@$(CONTAINER_ENGINE) run --rm --platform linux/$(ARCH) \
 		-v $(LOCAL_REPO_DIR)/rpm:/repo \
 		-v $(CURDIR)/packaging/repo:/scripts:ro \
@@ -307,25 +331,81 @@ next-packaging-dir:
 	@printf '\n# Added by the next-version test build\n$(NEXT_CONFIG_MARKER)\n' \
 		>> build/packaging-next/common/injector/default_env.conf
 
+# The next-version injector (lifecycle upgrade tests) and the mock vendor
+# package (vendor replacement tests) are built like every other package: OBS
+# sources, then debbuild or rpmbuild. Each gets its own sources and output
+# directories, because the rebuild containers build every spec they find and
+# empty their output directory first.
+NEXT_SOURCES_DIR := build/obs-sources-next
+VENDOR_SOURCES_DIR := build/obs-sources-vendor
+DEB_NEXT_OUTPUT_DIR ?= $(CURDIR)/build/deb-rebuild-next
+RPM_NEXT_OUTPUT_DIR ?= $(CURDIR)/build/rpm-rebuild-next
+DEB_VENDOR_OUTPUT_DIR ?= $(CURDIR)/build/deb-rebuild-vendor
+RPM_VENDOR_OUTPUT_DIR ?= $(CURDIR)/build/rpm-rebuild-vendor
+
+.PHONY: next-obs-sources
+next-obs-sources: next-packaging-dir
+	go run ./cmd/build-spec/obs -component injector -version $(NEXT_VERSION) \
+		-packaging-dir build/packaging-next -output $(NEXT_SOURCES_DIR)
+
+.PHONY: deb-next-package
+deb-next-package: next-obs-sources
+	$(MAKE) --no-print-directory deb-rebuild-container OBS_SOURCES_DIR=$(NEXT_SOURCES_DIR) \
+		DEB_REBUILD_OUTPUT_DIR=$(DEB_NEXT_OUTPUT_DIR)
+
+.PHONY: rpm-next-package
+rpm-next-package: next-obs-sources
+	$(MAKE) --no-print-directory obs-rpm-rebuild-container OBS_SOURCES_DIR=$(NEXT_SOURCES_DIR) \
+		RPM_REBUILD_OUTPUT_DIR=$(RPM_NEXT_OUTPUT_DIR)
+
+.PHONY: vendor-obs-sources
+vendor-obs-sources:
+	go run ./packaging/tests/vendor/mkvendor -version $(VENDOR_VERSION) -output $(VENDOR_SOURCES_DIR)
+
+.PHONY: deb-vendor-package
+deb-vendor-package: vendor-obs-sources
+	$(MAKE) --no-print-directory deb-rebuild-container OBS_SOURCES_DIR=$(VENDOR_SOURCES_DIR) \
+		DEB_REBUILD_OUTPUT_DIR=$(DEB_VENDOR_OUTPUT_DIR)
+
+.PHONY: rpm-vendor-package
+rpm-vendor-package: vendor-obs-sources
+	$(MAKE) --no-print-directory obs-rpm-rebuild-container OBS_SOURCES_DIR=$(VENDOR_SOURCES_DIR) \
+		RPM_REBUILD_OUTPUT_DIR=$(RPM_VENDOR_OUTPUT_DIR)
+
+# Every package the integration tests of one format install.
+.PHONY: deb-test-packages
+deb-test-packages: deb-packages deb-next-package deb-vendor-package
+
+.PHONY: rpm-test-packages
+rpm-test-packages: rpm-packages rpm-next-package rpm-vendor-package
+
+# Fails unless directory $(1) holds a .$(2) package, naming the target $(3)
+# that builds it. The local repositories copy packages; they do not build them,
+# so that a CI job that downloaded them does not rebuild everything.
+define require-packages
+	@if [ -z "$$(ls $(1)/*.$(2) 2>/dev/null)" ]; then \
+		echo "error: no $(2) package found in $(1). Run \`make $(3)\` first."; \
+		exit 1; \
+	fi
+endef
+
 .PHONY: local-apt-repo-next
-local-apt-repo-next: next-packaging-dir
+local-apt-repo-next:
+	$(call require-packages,$(DEB_NEXT_OUTPUT_DIR),deb,deb-next-package)
 	@echo "Creating next-version APT repository in $(LOCAL_REPO_DIR)/apt-next"
-	go run ./cmd/build-packages -version $(NEXT_VERSION) -arch $(ARCH) -format deb \
-		-component injector -packaging-dir build/packaging-next -output build/packages-next/deb
 	@mkdir -p $(LOCAL_REPO_DIR)/apt-next/pool
-	@cp build/packages-next/deb/*.deb $(LOCAL_REPO_DIR)/apt-next/pool/
+	@cp $(DEB_NEXT_OUTPUT_DIR)/*.deb $(LOCAL_REPO_DIR)/apt-next/pool/
 	@$(CONTAINER_ENGINE) run --rm --platform linux/$(ARCH) \
 		-v $(LOCAL_REPO_DIR)/apt-next:/repo \
 		-v $(CURDIR)/packaging/repo:/scripts:ro \
 		debian:12 /scripts/generate-apt-repo.sh /repo
 
 .PHONY: local-rpm-repo-next
-local-rpm-repo-next: next-packaging-dir
+local-rpm-repo-next:
+	$(call require-packages,$(RPM_NEXT_OUTPUT_DIR),rpm,rpm-next-package)
 	@echo "Creating next-version RPM repository in $(LOCAL_REPO_DIR)/rpm-next"
-	go run ./cmd/build-packages -version $(NEXT_VERSION) -arch $(ARCH) -format rpm \
-		-component injector -packaging-dir build/packaging-next -output build/packages-next/rpm
 	@mkdir -p $(LOCAL_REPO_DIR)/rpm-next/packages
-	@cp build/packages-next/rpm/*.rpm $(LOCAL_REPO_DIR)/rpm-next/packages/
+	@cp $(RPM_NEXT_OUTPUT_DIR)/*.rpm $(LOCAL_REPO_DIR)/rpm-next/packages/
 	@$(CONTAINER_ENGINE) run --rm --platform linux/$(ARCH) \
 		-v $(LOCAL_REPO_DIR)/rpm-next:/repo \
 		-v $(CURDIR)/packaging/repo:/scripts:ro \
@@ -333,12 +413,10 @@ local-rpm-repo-next: next-packaging-dir
 
 .PHONY: local-apt-vendor-repo
 local-apt-vendor-repo:
+	$(call require-packages,$(DEB_VENDOR_OUTPUT_DIR),deb,deb-vendor-package)
 	@echo "Creating vendor APT repository in $(LOCAL_REPO_DIR)/apt-vendor"
-	@mkdir -p build/packages-vendor
-	go run ./packaging/tests/vendor/mkvendor -version $(VENDOR_VERSION) -arch $(ARCH) \
-		-format deb -output build/packages-vendor
 	@mkdir -p $(LOCAL_REPO_DIR)/apt-vendor/pool
-	@cp build/packages-vendor/*.deb $(LOCAL_REPO_DIR)/apt-vendor/pool/
+	@cp $(DEB_VENDOR_OUTPUT_DIR)/*.deb $(LOCAL_REPO_DIR)/apt-vendor/pool/
 	@$(CONTAINER_ENGINE) run --rm --platform linux/$(ARCH) \
 		-v $(LOCAL_REPO_DIR)/apt-vendor:/repo \
 		-v $(CURDIR)/packaging/repo:/scripts:ro \
@@ -346,12 +424,10 @@ local-apt-vendor-repo:
 
 .PHONY: local-rpm-vendor-repo
 local-rpm-vendor-repo:
+	$(call require-packages,$(RPM_VENDOR_OUTPUT_DIR),rpm,rpm-vendor-package)
 	@echo "Creating vendor RPM repository in $(LOCAL_REPO_DIR)/rpm-vendor"
-	@mkdir -p build/packages-vendor
-	go run ./packaging/tests/vendor/mkvendor -version $(VENDOR_VERSION) -arch $(ARCH) \
-		-format rpm -output build/packages-vendor
 	@mkdir -p $(LOCAL_REPO_DIR)/rpm-vendor/packages
-	@cp build/packages-vendor/*.rpm $(LOCAL_REPO_DIR)/rpm-vendor/packages/
+	@cp $(RPM_VENDOR_OUTPUT_DIR)/*.rpm $(LOCAL_REPO_DIR)/rpm-vendor/packages/
 	@$(CONTAINER_ENGINE) run --rm --platform linux/$(ARCH) \
 		-v $(LOCAL_REPO_DIR)/rpm-vendor:/repo \
 		-v $(CURDIR)/packaging/repo:/scripts:ro \
@@ -366,8 +442,7 @@ local-rpm-vendor-repo:
 export TESTCONTAINERS_RYUK_DISABLED = true
 
 .PHONY: integration-test-metadata
-integration-test-metadata: packages
-	go test -v -timeout 5m ./packaging/tests/metadata/
+integration-test-metadata: integration-test-deb-rebuild integration-test-obs-rpm-rebuild
 
 .PHONY: integration-test-images
 integration-test-images:

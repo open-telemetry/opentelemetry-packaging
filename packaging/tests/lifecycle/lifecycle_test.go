@@ -244,7 +244,9 @@ func (h *harness) debStatus(t *testing.T, ctx context.Context, pkg string) (stri
 func (h *harness) version(t *testing.T, ctx context.Context, pkg string) string {
 	t.Helper()
 	if h.format == "deb" {
-		return strings.TrimSpace(h.exec(t, ctx, "dpkg-query", "-W", "-f=${Version}", pkg))
+		// The upstream part only, as %{VERSION} is for rpm: the DEB version
+		// carries the packaging revision after a hyphen.
+		return strings.TrimSpace(h.exec(t, ctx, "dpkg-query", "-W", "-f=${source:Upstream-Version}", pkg))
 	}
 	return strings.TrimSpace(h.exec(t, ctx, "rpm", "-q", "--qf", "%{VERSION}", pkg))
 }

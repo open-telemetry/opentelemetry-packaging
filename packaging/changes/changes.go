@@ -20,7 +20,7 @@ import "strings"
 // of the binary as go.mod and go.sum are: a build with another compiler is
 // another binary.
 var PackageInputs = []string{
-	"packaging/builder", "packaging/common/scripts",
+	"packaging/builder", "packaging/payload", "packaging/common/scripts",
 	"Makefile", "go.mod", "go.sum", ".go-version",
 	"cmd/otel-config-check", "NOTICE",
 }
