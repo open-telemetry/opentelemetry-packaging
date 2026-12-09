@@ -39,6 +39,9 @@ func TestOBSVersionRelease(t *testing.T) {
 		{name: "development placeholder", version: "0.0.0-dev", wantVersion: "0.0.0~dev", wantRelease: "1"},
 		{name: "release candidate", version: "1.0.0-rc.1", wantVersion: "1.0.0~rc.1", wantRelease: "1"},
 		{name: "build metadata", version: "1.0.0-alpha+build", wantVersion: "1.0.0~alpha+build", wantRelease: "1"},
+		{name: "metadata only", version: "1.2.3+build.5", wantVersion: "1.2.3+build.5", wantRelease: "1"},
+		{name: "short version", version: "1.2", wantVersion: "1.2.0", wantRelease: "1"},
+		{name: "not semver", version: "2026a", wantVersion: "2026a", wantRelease: "1"},
 		{name: "explicit revision", version: "1.2.3", release: "2", wantVersion: "1.2.3", wantRelease: "2"},
 		{name: "empty", version: "", wantErr: true},
 	}
@@ -63,7 +66,7 @@ func TestOBSVersionReleaseMatchesNfpm(t *testing.T) {
 	packager, err := nfpm.Get("deb")
 	require.NoError(t, err)
 
-	for _, v := range []string{"1.2.3", "0.0.0-dev", "1.0.0-rc.1", "1.0.0-alpha+build"} {
+	for _, v := range []string{"1.2.3", "0.0.0-dev", "1.0.0-rc.1", "1.0.0-alpha+build", "1.2.3+build.5", "1.2", "2026a"} {
 		info, cleanup, err := Meta.Info(testConfig(t, v), "deb")
 		if cleanup != nil {
 			defer cleanup()
