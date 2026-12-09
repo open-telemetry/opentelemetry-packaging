@@ -258,7 +258,7 @@ Commands in the pages use `MIRROR_BASE_URL`, like the generated RPM repo file, s
 Pages are compared with the bucket on every run and written after the repository metadata, so a page never describes a repository whose metadata is not in the bucket yet.
 Like metadata writes, page writes are conditional on the ETag read during planning.
 Pages carry `Cache-Control: public, max-age=3600` instead of `no-cache`: they have no consistency requirement with other objects, so caching them for an hour only delays page edits.
-A push to `main` that changes the templates runs the mirror, so page changes do not wait for a package release.
+A push to `main` that changes the templates or `pkg/mirror/site.go` runs the mirror, so page changes do not wait for a package release.
 
 R2 custom domains do not serve an index document for a directory path.
 A URL rewrite rule on the CDN zone therefore serves `index.html` for every path on `opentelemetry.cdn.cncf.io` that ends in `/`, which APT and DNF never request.

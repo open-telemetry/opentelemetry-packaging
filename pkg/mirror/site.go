@@ -55,7 +55,7 @@ type siteRepository struct {
 	Format    string // "APT" or "RPM".
 	Manager   string // Command that installs packages.
 	KeyPath   string // Signing key, relative to URL.
-	Supported string // Supported releases, as a full sentence.
+	Releases  string // Supported releases, such as "Debian 12 and newer".
 	URL       string // Public repository URL, without a trailing slash.
 	Languages []siteLanguage
 }
@@ -63,9 +63,9 @@ type siteRepository struct {
 // siteRepositories holds the descriptions of the upstream repositories.
 // Repositories with other names, such as a fork's, get generic descriptions.
 var siteRepositories = map[string]siteRepository{
-	"debian": {Title: "Debian", Supported: "Debian 12 and newer is supported, on x86_64 and aarch64."},
-	"ubuntu": {Title: "Ubuntu", Supported: "Ubuntu 22.04 and newer is supported, on x86_64 and aarch64."},
-	"rpm":    {Title: "Fedora, RHEL, and derivatives", Supported: "Fedora and RHEL-compatible distributions (EL 9 and newer) are supported, on x86_64 and aarch64."},
+	"debian": {Title: "Debian", Releases: "Debian 12 and newer"},
+	"ubuntu": {Title: "Ubuntu", Releases: "Ubuntu 22.04 and newer"},
+	"rpm":    {Title: "Fedora, RHEL, and derivatives", Releases: "Fedora and RHEL-compatible distributions (EL 9 and newer)"},
 }
 
 func newSiteRepository(baseURL, name string) siteRepository {
@@ -73,6 +73,9 @@ func newSiteRepository(baseURL, name string) siteRepository {
 	repo.Name = name
 	if repo.Title == "" {
 		repo.Title = name
+	}
+	if repo.Releases == "" {
+		repo.Releases = repo.Title
 	}
 	repo.Kind, repo.Format, repo.Manager, repo.KeyPath = "apt", "APT", "apt", "Release.key"
 	if name == "rpm" {
@@ -91,6 +94,25 @@ type sitePage struct {
 	Repo      *siteRepository
 	Repos     []siteRepository
 	Languages []siteLanguage
+}
+
+// SupportedReleases lists the releases of every repository, so the overview
+// page cannot drift from the repository pages: "A", "A and B", or
+// "A, B, and C".
+func (p sitePage) SupportedReleases() string {
+	releases := make([]string, len(p.Repos))
+	for i, repo := range p.Repos {
+		releases[i] = repo.Releases
+	}
+	switch len(releases) {
+	case 0:
+		return ""
+	case 1:
+		return releases[0]
+	case 2:
+		return releases[0] + " and " + releases[1]
+	}
+	return strings.Join(releases[:len(releases)-1], ", ") + ", and " + releases[len(releases)-1]
 }
 
 // SitePages renders the landing pages: index.html at the root of the mirror

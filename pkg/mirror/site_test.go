@@ -26,11 +26,12 @@ func TestSitePagesRenderTargetedInstructions(t *testing.T) {
 	repoFile := "https://packages.example.org/rpm/opentelemetry.repo"
 
 	index := string(pages["index.html"])
-	for _, want := range []string{debianKey, ubuntuKey, repoFile, "sudo apt install opentelemetry", "sudo dnf install opentelemetry", "Fedora, RHEL, and derivatives"} {
+	for _, want := range []string{debianKey, ubuntuKey, repoFile, "support Debian 12 and newer, Ubuntu 22.04 and newer, and Fedora and RHEL-compatible distributions (EL 9 and newer), on", "sudo apt install opentelemetry", "sudo dnf install opentelemetry", "Fedora, RHEL, and derivatives"} {
 		require.Contains(t, index, want)
 	}
 	debian := string(pages["debian/index.html"])
 	require.Contains(t, debian, debianKey)
+	require.Contains(t, debian, "This repository supports Debian 12 and newer, on")
 	require.Contains(t, debian, "URIs: https://packages.example.org/debian/\n")
 	require.NotContains(t, debian, ubuntuKey)
 	require.NotContains(t, debian, "sudo dnf install")
@@ -100,4 +101,18 @@ func TestSyncPublishesPagesWithoutRelease(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, result.Pages)
 	require.Len(t, store.events, writes, "unchanged pages are not rewritten")
+}
+
+// TestSupportedReleasesJoinsWithOxfordComma checks the overview sentence for one, two, and three repositories.
+func TestSupportedReleasesJoinsWithOxfordComma(t *testing.T) {
+	page := func(names ...string) sitePage {
+		var p sitePage
+		for _, name := range names {
+			p.Repos = append(p.Repos, newSiteRepository("https://packages.example.org", name))
+		}
+		return p
+	}
+	require.Equal(t, "Debian 12 and newer", page("debian").SupportedReleases())
+	require.Equal(t, "Debian 12 and newer and Ubuntu 22.04 and newer", page("debian", "ubuntu").SupportedReleases())
+	require.Equal(t, "Debian 12 and newer, Ubuntu 22.04 and newer, and fork", page("debian", "ubuntu", "fork").SupportedReleases())
 }

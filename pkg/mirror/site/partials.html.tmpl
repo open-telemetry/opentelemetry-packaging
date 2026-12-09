@@ -72,8 +72,8 @@ See <a href="https://github.com/open-telemetry/opentelemetry-packaging/issues/21
 <p>Every auto-instrumentation package exports OTLP to <code>localhost</code> by default (<code>localhost:4317</code> for OTLP/gRPC, and <code>localhost:4318</code> for OTLP/HTTP).
 Restart the applications you want to instrument, then point the telemetry at a real destination.</p>
 <ul>
-<li><a href="https://opentelemetry.io/docs/platforms/linux/installation/">Installing OpenTelemetry on Linux</a> covers configuration, including declarative configuration files and a local Collector.</li>
-<li><a href="https://github.com/open-telemetry/opentelemetry-packaging#installing-a-specific-version">Installing a specific version</a> explains how to list, install, and hold package versions.</li>
-<li><a href="https://github.com/open-telemetry/opentelemetry-packaging#configuring-where-telemetry-goes">Configuring where telemetry goes</a> shows how to set the endpoint and credentials for every instrumented process on the host.</li>
+<li><a href="https://opentelemetry.io/docs/platforms/linux/installation/#install-a-specific-version">Install a specific version</a>: list, install, and hold package versions.</li>
+<li><a href="https://opentelemetry.io/docs/platforms/linux/configuration/">Configure where telemetry goes</a>: send it through a local Collector, or point the SDKs at a destination.</li>
+<li><a href="https://opentelemetry.io/docs/platforms/linux/installation/#verify-the-installation">Verify the installation</a>: restart an application and confirm that it emits telemetry.</li>
 </ul>
 {{- end}}
