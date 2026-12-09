@@ -62,6 +62,8 @@ func TestOBSVersionRelease(t *testing.T) {
 
 // The version must be the one nfpm writes, so a DEB built by debbuild and one
 // built by nfpm from the same tag compare as the same upstream version.
+//
+// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
 func TestOBSVersionReleaseMatchesNfpm(t *testing.T) {
 	packager, err := nfpm.Get("deb")
 	require.NoError(t, err)

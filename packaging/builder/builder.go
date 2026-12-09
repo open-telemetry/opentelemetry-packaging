@@ -176,6 +176,8 @@ func (c Component) formatDescription(format string) string {
 
 // Info stages the component's payload and returns a complete nfpm.Info for it.
 // The returned cleanup function must be called once packaging completes.
+//
+// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
 func (c Component) Info(cfg Config, format string) (*nfpm.Info, func(), error) {
 	contents, cleanup, err := c.ContentsFunc(cfg)
 	if err != nil {
@@ -244,6 +246,8 @@ var AllComponents = []Component{
 // It writes nothing to stdout: progress reporting is the caller's business, and
 // the returned path is what a caller needs to report or to hand to a signing or
 // publishing step.
+//
+// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
 func Build(cfg Config, format string, comp Component) (string, error) {
 	info, cleanup, err := comp.Info(cfg, format)
 	if cleanup != nil {
@@ -324,6 +328,8 @@ var (
 
 // nfpmContents translates a payload into the entries nfpm packages, the same
 // ones the helpers built when they returned nfpm types.
+//
+// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
 func nfpmContents(contents Contents) files.Contents {
 	out := make(files.Contents, 0, len(contents))
 	for _, c := range contents {

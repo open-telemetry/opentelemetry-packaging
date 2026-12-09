@@ -175,6 +175,8 @@ func TestContentHelperAliases(t *testing.T) {
 // TestNfpmContents pins the nfpm entries Component.Info hands to nfpm to the
 // ones the helpers built when they returned nfpm types, so the nfpm packages
 // stay as they were.
+//
+// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
 func TestNfpmContents(t *testing.T) {
 	got := nfpmContents(Contents{
 		ConfigFile("c", "/etc/c"),

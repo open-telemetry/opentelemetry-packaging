@@ -63,7 +63,9 @@ func payloadFixture(t *testing.T) Contents {
 }
 
 // TestExpandMatchesNfpm compares Expand with the nfpm preparation it replaced,
-// for both packagers the staging used it for. It goes away with nfpm.
+// for both packagers the staging used it for.
+//
+// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
 func TestExpandMatchesNfpm(t *testing.T) {
 	contents := payloadFixture(t)
 
@@ -107,6 +109,8 @@ func TestExpandMatchesNfpm(t *testing.T) {
 
 // toNFPM writes contents as the nfpm entries the builder's helpers used to
 // build, for TestExpandMatchesNfpm.
+//
+// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
 func toNFPM(contents Contents) files.Contents {
 	types := map[Type]string{
 		TypeFile:    files.TypeFile,
