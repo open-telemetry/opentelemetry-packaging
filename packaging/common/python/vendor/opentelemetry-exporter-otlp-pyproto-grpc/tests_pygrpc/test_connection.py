@@ -10,6 +10,7 @@ network. Server-side header blocks are built with this package's own HPACK
 encoder, which the client's decoder reads back.
 """
 
+import math
 import struct
 
 import pytest
@@ -340,3 +341,7 @@ def test_header_block_cap(monkeypatch):
     conn, _sock = make_connection(inbound)
     with pytest.raises(TransportError):
         conn.request([(b":method", b"POST")], b"req", Deadline(5))
+
+
+def test_infinite_deadline_never_expires():
+    assert Deadline(math.inf).remaining() is None

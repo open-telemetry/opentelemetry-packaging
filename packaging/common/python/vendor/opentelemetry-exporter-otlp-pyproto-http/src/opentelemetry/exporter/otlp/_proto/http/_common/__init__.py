@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import ssl
+from math import inf
 from os import environ
 from typing import Literal
 from urllib.error import HTTPError
@@ -70,7 +71,11 @@ def _post(
 ) -> tuple[int, str]:
     request = Request(url, data=data, headers=headers, method="POST")
     try:
-        with urlopen(request, timeout=timeout_sec, context=ssl_context) as response:
+        with urlopen(
+            request,
+            timeout=None if timeout_sec == inf else timeout_sec,
+            context=ssl_context,
+        ) as response:
             return response.status, response.reason
     except HTTPError as error:
         return error.code, error.reason
