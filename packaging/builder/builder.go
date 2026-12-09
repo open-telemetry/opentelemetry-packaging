@@ -6,7 +6,7 @@
 //
 // Each component (injector, java, nodejs, dotnet, python, meta) is described as
 // a Component that carries the package metadata declaratively and knows how to
-// stage its payload, as Contents (see contents.go). WriteOBSSources stages the
+// stage its payload, as Contents (see package payload). WriteOBSSources stages the
 // payload into the source archive and spec the Open Build Service builds with
 // rpmbuild and debbuild (see obssources.go, obsspec.go, and stage.go). Build
 // writes the same component as a package file with nfpm.
@@ -19,6 +19,8 @@ import (
 
 	"github.com/goreleaser/nfpm/v2"
 	"github.com/goreleaser/nfpm/v2/files"
+
+	"github.com/open-telemetry/opentelemetry-packaging/packaging/payload"
 
 	// Register packagers via init().
 	_ "github.com/goreleaser/nfpm/v2/deb"
@@ -290,9 +292,29 @@ const (
 	pkgSection = "utils"
 )
 
-// The exported helpers below are the vocabulary for writing a ContentsFunc
-// outside this package. The unexported aliases keep the in-repo components
-// reading as before.
+// Contents and Content are the payload a ContentsFunc returns, described in
+// package payload. The aliases and the helpers below let code outside this
+// repository write a ContentsFunc against this package alone.
+type (
+	Contents = payload.Contents
+	Content  = payload.Content
+)
+
+// ConfigFile creates a Content entry for a configuration file.
+func ConfigFile(src, dst string) *Content { return payload.ConfigFile(src, dst) }
+
+// RegularFile creates a Content entry for a regular file.
+func RegularFile(src, dst string, mode os.FileMode) *Content {
+	return payload.RegularFile(src, dst, mode)
+}
+
+// Directory creates a Content entry for an empty directory.
+func Directory(dst string) *Content { return payload.Directory(dst) }
+
+// Tree creates a Content entry that includes an entire directory tree.
+func Tree(src, dst string) *Content { return payload.Tree(src, dst) }
+
+// The unexported aliases keep the in-repo components reading as before.
 var (
 	configFile  = ConfigFile
 	regularFile = RegularFile
@@ -307,16 +329,16 @@ func nfpmContents(contents Contents) files.Contents {
 	for _, c := range contents {
 		fc := &files.Content{Source: c.Source, Destination: c.Destination}
 		switch c.Type {
-		case TypeConfig:
+		case payload.TypeConfig:
 			fc.Type = files.TypeConfigNoReplace
-		case TypeDir:
+		case payload.TypeDir:
 			fc.Type = files.TypeDir
-		case TypeTree:
+		case payload.TypeTree:
 			fc.Type = files.TypeTree
-		case TypeSymlink:
+		case payload.TypeSymlink:
 			fc.Type = files.TypeSymlink
 		}
-		if c.Type != TypeTree {
+		if c.Type != payload.TypeTree {
 			fc.FileInfo = &files.ContentFileInfo{Mode: c.Mode}
 		}
 		out = append(out, fc)

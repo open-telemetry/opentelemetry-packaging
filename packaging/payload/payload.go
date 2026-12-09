@@ -1,7 +1,16 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-package builder
+// Package payload describes what a package installs, and expands that
+// description into the individual paths to stage.
+//
+// A component declares its payload as Contents: files, configuration files,
+// directories, directory trees, and symbolic links. Expand walks the trees,
+// resolves symbolic links, adds the parent directories nobody declared, and
+// fills in the modes, giving one Entry per installed path. The result does not
+// depend on the package format, so one expansion serves the DEB and the RPM
+// file lists alike.
+package payload
 
 import (
 	"errors"
@@ -11,15 +20,14 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"strings"
 )
 
-// ContentType says what a Content entry puts into a package payload.
-type ContentType int
+// Type says what a Content entry puts into a package payload.
+type Type int
 
 const (
 	// TypeFile is a regular file copied from Source.
-	TypeFile ContentType = iota
+	TypeFile Type = iota
 	// TypeConfig is a configuration file copied from Source, kept on upgrade
 	// when the administrator changed it: %config(noreplace) in an RPM, a
 	// conffile in a DEB.
@@ -34,7 +42,7 @@ const (
 	TypeSymlink
 )
 
-func (t ContentType) String() string {
+func (t Type) String() string {
 	switch t {
 	case TypeFile:
 		return "file"
@@ -47,13 +55,13 @@ func (t ContentType) String() string {
 	case TypeSymlink:
 		return "symlink"
 	default:
-		return fmt.Sprintf("ContentType(%d)", int(t))
+		return fmt.Sprintf("Type(%d)", int(t))
 	}
 }
 
 // Content is one entry of a package payload.
 type Content struct {
-	Type ContentType
+	Type Type
 	// Source is the file or tree to copy, or the target of a symbolic link.
 	Source string
 	// Destination is the absolute path the entry is installed at.
@@ -93,55 +101,62 @@ func Symlink(target, dst string) *Content {
 	return &Content{Type: TypeSymlink, Source: target, Destination: dst}
 }
 
-// stageUmask is cleared from the modes a payload takes from disk: those of a
-// tree's entries, and of a file declared without a mode. It removes the
-// write permission for others and keeps the group's, the same value the
-// payloads have always been staged with.
-const stageUmask = 0o02
+// Umask is cleared from the modes a payload takes from disk: those of a
+// tree's entries, and of a file declared without a mode. It removes the write
+// permission for others and keeps the group's, the value the payloads have
+// always been staged with.
+const Umask = 0o02
 
-// entryKind is what a single expanded payload path is.
-type entryKind int
+// Kind is what a single expanded payload path is.
+type Kind int
 
 const (
-	entryFile entryKind = iota
-	entryConfig
-	entryDir
-	// entryImplicitDir is a parent directory no entry declared. It must exist
-	// in the staged tree, and the package claims it only when it lies in a
-	// tree the project owns (see isOwnedDir).
-	entryImplicitDir
-	entrySymlink
+	// KindFile is a regular file.
+	KindFile Kind = iota
+	// KindConfig is a configuration file.
+	KindConfig
+	// KindDir is a directory that was declared, or that a tree holds.
+	KindDir
+	// KindImplicitDir is a parent directory no entry declared. It must exist
+	// in the staged tree, but whether a package claims it is up to the
+	// caller: most such parents belong to the distribution.
+	KindImplicitDir
+	// KindSymlink is a symbolic link.
+	KindSymlink
 )
 
-// entry is one path of an expanded payload: one file, directory, or symbolic
+// Entry is one path of an expanded payload: one file, directory, or symbolic
 // link, with every tree walked and every parent directory listed.
-type entry struct {
-	kind entryKind
-	// src is the file to copy, or the target of a symbolic link.
-	src string
-	// dst is the absolute, clean installation path, without a trailing slash.
-	dst  string
-	mode fs.FileMode
+type Entry struct {
+	Kind Kind
+	// Source is the file to copy, or the target of a symbolic link.
+	Source string
+	// Destination is the absolute, clean installation path, without a
+	// trailing slash.
+	Destination string
+	// Mode is the installed mode. A symbolic link has none.
+	Mode fs.FileMode
 }
 
-func (e *entry) isDir() bool { return e.kind == entryDir || e.kind == entryImplicitDir }
+// IsDir reports whether the entry is a directory, declared or implicit.
+func (e *Entry) IsDir() bool { return e.Kind == KindDir || e.Kind == KindImplicitDir }
 
 // sortKey orders a directory before everything inside it.
-func (e *entry) sortKey() string {
-	if e.isDir() {
-		return strings.TrimSuffix(e.dst, "/") + "/"
+func (e *Entry) sortKey() string {
+	if e.IsDir() {
+		return e.Destination + "/"
 	}
-	return e.dst
+	return e.Destination
 }
 
-// expand turns contents into the list of paths they install: trees walked,
+// Expand turns contents into the list of paths they install: trees walked,
 // parent directories added, and modes resolved, sorted by destination with
 // every directory before its contents.
 //
 // Two entries at one destination are an error, except that a declared
 // directory takes the place of a parent directory added implicitly.
-func expand(contents Contents) ([]*entry, error) {
-	paths := map[string]*entry{}
+func Expand(contents Contents) ([]*Entry, error) {
+	paths := map[string]*Entry{}
 
 	for _, c := range contents {
 		if err := expandContent(paths, c); err != nil {
@@ -149,7 +164,7 @@ func expand(contents Contents) ([]*entry, error) {
 		}
 	}
 
-	entries := make([]*entry, 0, len(paths))
+	entries := make([]*Entry, 0, len(paths))
 	for _, e := range paths {
 		entries = append(entries, e)
 	}
@@ -157,7 +172,7 @@ func expand(contents Contents) ([]*entry, error) {
 	return entries, nil
 }
 
-func expandContent(paths map[string]*entry, c *Content) error {
+func expandContent(paths map[string]*Entry, c *Content) error {
 	dst := cleanDestination(c.Destination)
 	if dst == "/" {
 		return errors.New("destination must not be the root directory")
@@ -169,9 +184,9 @@ func expandContent(paths map[string]*entry, c *Content) error {
 		if mode == 0 {
 			mode = 0o755
 		}
-		return add(paths, &entry{kind: entryDir, dst: dst, mode: mode})
+		return add(paths, &Entry{Kind: KindDir, Destination: dst, Mode: mode})
 	case TypeSymlink:
-		return add(paths, &entry{kind: entrySymlink, src: c.Source, dst: dst})
+		return add(paths, &Entry{Kind: KindSymlink, Source: c.Source, Destination: dst})
 	case TypeFile, TypeConfig:
 		return expandFile(paths, c, dst)
 	case TypeTree:
@@ -184,7 +199,7 @@ func expandContent(paths map[string]*entry, c *Content) error {
 	}
 }
 
-func expandFile(paths map[string]*entry, c *Content, dst string) error {
+func expandFile(paths map[string]*Entry, c *Content, dst string) error {
 	info, err := os.Lstat(c.Source)
 	if err != nil {
 		return err
@@ -195,24 +210,24 @@ func expandFile(paths map[string]*entry, c *Content, dst string) error {
 		if err != nil {
 			return err
 		}
-		return add(paths, &entry{kind: entrySymlink, src: target, dst: dst})
+		return add(paths, &Entry{Kind: KindSymlink, Source: target, Destination: dst})
 	}
 	if info.IsDir() {
 		return fmt.Errorf("source %s is a directory; use Tree", c.Source)
 	}
 
-	kind := entryFile
+	kind := KindFile
 	if c.Type == TypeConfig {
-		kind = entryConfig
+		kind = KindConfig
 	}
 	mode := c.Mode
 	if mode == 0 {
-		mode = info.Mode() &^ stageUmask
+		mode = info.Mode() &^ Umask
 	}
-	return add(paths, &entry{kind: kind, src: c.Source, dst: dst, mode: mode})
+	return add(paths, &Entry{Kind: kind, Source: c.Source, Destination: dst, Mode: mode})
 }
 
-func expandTree(paths map[string]*entry, src, dst string) error {
+func expandTree(paths map[string]*Entry, src, dst string) error {
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -228,49 +243,49 @@ func expandTree(paths map[string]*entry, src, dst string) error {
 			if err != nil {
 				return err
 			}
-			return add(paths, &entry{kind: entrySymlink, src: filepath.ToSlash(link), dst: target})
+			return add(paths, &Entry{Kind: KindSymlink, Source: filepath.ToSlash(link), Destination: target})
 		}
 
 		info, err := d.Info()
 		if err != nil {
 			return err
 		}
-		kind := entryFile
+		kind := KindFile
 		if d.IsDir() {
-			kind = entryDir
+			kind = KindDir
 		}
-		e := &entry{kind: kind, dst: target, mode: info.Mode() &^ stageUmask}
+		e := &Entry{Kind: kind, Destination: target, Mode: info.Mode() &^ Umask}
 		if !d.IsDir() {
-			e.src = p
+			e.Source = p
 		}
 		return add(paths, e)
 	})
 }
 
 // add records e and the parent directories leading to it.
-func add(paths map[string]*entry, e *entry) error {
-	if err := addParents(paths, e.dst); err != nil {
+func add(paths map[string]*Entry, e *Entry) error {
+	if err := addParents(paths, e.Destination); err != nil {
 		return err
 	}
-	if present, ok := paths[e.dst]; ok {
+	if present, ok := paths[e.Destination]; ok {
 		// A declared directory takes the place of an implicit one; any other
 		// overlap means two entries claim the same path.
-		if !(e.kind == entryDir && present.kind == entryImplicitDir) {
-			return fmt.Errorf("%s is already in the payload", e.dst)
+		if !(e.Kind == KindDir && present.Kind == KindImplicitDir) {
+			return fmt.Errorf("%s is already in the payload", e.Destination)
 		}
 	}
-	paths[e.dst] = e
+	paths[e.Destination] = e
 	return nil
 }
 
-func addParents(paths map[string]*entry, dst string) error {
+func addParents(paths map[string]*Entry, dst string) error {
 	for dir := path.Dir(dst); dir != "/"; dir = path.Dir(dir) {
 		present, ok := paths[dir]
 		if !ok {
-			paths[dir] = &entry{kind: entryImplicitDir, dst: dir, mode: 0o755}
+			paths[dir] = &Entry{Kind: KindImplicitDir, Destination: dir, Mode: 0o755}
 			continue
 		}
-		if !present.isDir() {
+		if !present.IsDir() {
 			return fmt.Errorf("parent directory %s is already in the payload as a file", dir)
 		}
 	}

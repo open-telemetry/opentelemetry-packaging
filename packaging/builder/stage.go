@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/open-telemetry/opentelemetry-packaging/packaging/payload"
 )
 
 // ownedDirPrefixes lists project-owned trees that may be claimed in %files.
@@ -76,7 +78,7 @@ func stageFormats(cfg Config, comp Component, root, filelistDir string, lists []
 		return err
 	}
 
-	entries, err := expand(contents)
+	entries, err := payload.Expand(contents)
 	if err != nil {
 		return fmt.Errorf("expanding contents for %s: %w", comp.Name, err)
 	}
@@ -89,7 +91,7 @@ func stageFormats(cfg Config, comp Component, root, filelistDir string, lists []
 		for _, e := range entries {
 			line, err := stageContent(e, root, list.format, write)
 			if err != nil {
-				return fmt.Errorf("staging %s for %s: %w", e.dst, comp.Name, err)
+				return fmt.Errorf("staging %s for %s: %w", e.Destination, comp.Name, err)
 			}
 			if line != "" {
 				lines = append(lines, line)
@@ -112,58 +114,58 @@ func stageFormats(cfg Config, comp Component, root, filelistDir string, lists []
 // stageContent writes a single entry under root and returns the %files
 // line describing it, or an empty string when the entry needs no line.
 // With write false it only returns the line, for a list over a tree already written.
-func stageContent(e *entry, root string, format fileListFormat, write bool) (string, error) {
-	target := filepath.Join(root, filepath.FromSlash(e.dst))
+func stageContent(e *payload.Entry, root string, format fileListFormat, write bool) (string, error) {
+	target := filepath.Join(root, filepath.FromSlash(e.Destination))
 
-	switch e.kind {
-	case entryImplicitDir, entryDir:
+	switch e.Kind {
+	case payload.KindImplicitDir, payload.KindDir:
 		if write {
-			if err := os.MkdirAll(target, e.mode); err != nil {
+			if err := os.MkdirAll(target, e.Mode); err != nil {
 				return "", err
 			}
 		}
 		// Distribution-owned parents must exist in the buildroot but remain
 		// unclaimed; RPM permits unowned directories, though not unpackaged files.
-		if e.kind == entryImplicitDir && !isOwnedDir(e.dst) {
+		if e.Kind == payload.KindImplicitDir && !isOwnedDir(e.Destination) {
 			return "", nil
 		}
 		return dirLine(e, format), nil
-	case entrySymlink:
+	case payload.KindSymlink:
 		if write {
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return "", err
 			}
-			if err := os.Symlink(e.src, target); err != nil && !os.IsExist(err) {
+			if err := os.Symlink(e.Source, target); err != nil && !os.IsExist(err) {
 				return "", err
 			}
 		}
 		// A symlink has no meaningful mode of its own in RPM.
-		return filelistPath(e.dst), nil
-	case entryConfig, entryFile:
+		return filelistPath(e.Destination), nil
+	case payload.KindConfig, payload.KindFile:
 		if write {
 			if err := copyStagedFile(e, target); err != nil {
 				return "", err
 			}
 		}
 		directive := ""
-		if e.kind == entryConfig {
+		if e.Kind == payload.KindConfig {
 			directive = configDirective(format)
 		}
 		return fileLine(e, format, directive), nil
 	default:
-		return "", fmt.Errorf("unsupported entry kind %d", int(e.kind))
+		return "", fmt.Errorf("unsupported entry kind %d", int(e.Kind))
 	}
 }
 
-func copyStagedFile(e *entry, target string) error {
+func copyStagedFile(e *payload.Entry, target string) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	if err := copyFile(e.src, target); err != nil {
+	if err := copyFile(e.Source, target); err != nil {
 		return err
 	}
 	// copyFile preserves the source mode; the package mode is what counts.
-	return os.Chmod(target, e.mode)
+	return os.Chmod(target, e.Mode)
 }
 
 func isOwnedDir(dst string) bool {
@@ -181,13 +183,13 @@ func isOwnedDir(dst string) bool {
 	return false
 }
 
-func dirLine(e *entry, format fileListFormat) string {
+func dirLine(e *payload.Entry, format fileListFormat) string {
 	return fileLine(e, format, "%dir")
 }
 
 // fileLine joins a %files directive, the attributes when the format records
 // them, and the quoted path.
-func fileLine(e *entry, format fileListFormat, directive string) string {
+func fileLine(e *payload.Entry, format fileListFormat, directive string) string {
 	var parts []string
 	if directive != "" {
 		parts = append(parts, directive)
@@ -195,7 +197,7 @@ func fileLine(e *entry, format fileListFormat, directive string) string {
 	if format.attrs {
 		parts = append(parts, attr(e))
 	}
-	return strings.Join(append(parts, filelistPath(e.dst)), " ")
+	return strings.Join(append(parts, filelistPath(e.Destination)), " ")
 }
 
 // configDirective marks a configuration file, which every one of this
@@ -208,8 +210,8 @@ func configDirective(format fileListFormat) string {
 }
 
 // attr renders %attr. Every payload path is owned by root.
-func attr(e *entry) string {
-	return fmt.Sprintf("%%attr(%04o,root,root)", e.mode.Perm())
+func attr(e *payload.Entry) string {
+	return fmt.Sprintf("%%attr(%04o,root,root)", e.Mode.Perm())
 }
 
 // filelistPath quotes whitespace and doubles percent signs so RPM parses the

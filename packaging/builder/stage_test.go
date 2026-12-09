@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/open-telemetry/opentelemetry-packaging/packaging/payload"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -190,7 +191,7 @@ func TestStageRejectsUnsupportedContentType(t *testing.T) {
 		PackageName: "opentelemetry-fixture",
 		ContentsFunc: func(Config) (Contents, func(), error) {
 			return Contents{
-				{Source: "/dev/null", Destination: installDir + "/unknown", Type: ContentType(99)},
+				{Source: "/dev/null", Destination: installDir + "/unknown", Type: payload.Type(99)},
 			}, func() {}, nil
 		},
 	}

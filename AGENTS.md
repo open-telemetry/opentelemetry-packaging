@@ -47,6 +47,7 @@ make clean                     # Remove build/
 - `packaging/changes/` — maps changed paths to the components they affect, shared by the image and OBS workflows
 - `cmd/otel-config-check/` — declarative-config validator, cross-compiled into the Python package and invoked by sitecustomize.py
 - `packaging/builder/` — Go package that constructs nfpm.Info per component and writes .deb/.rpm
+- `packaging/payload/` — the payload type components return (files, config files, directories, trees, symlinks) and its expansion into the paths staged for OBS
 - `packaging/common/` — Config files, POSIX lifecycle scripts, man page templates (referenced by builder)
 - `packaging/repo/` — APT/YUM repo generation scripts (run in containers)
 - `packaging/tests/metadata/` — Host-side tests using native Go parsers (no CLI tools)

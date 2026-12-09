@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/goreleaser/nfpm/v2/files"
+	"github.com/open-telemetry/opentelemetry-packaging/packaging/payload"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -164,11 +165,11 @@ func TestContentHelperAliases(t *testing.T) {
 	assert.Equal(t, tree("s", "d"), Tree("s", "d"))
 
 	// The types carry the packaging semantics, so pin them too.
-	assert.Equal(t, TypeConfig, ConfigFile("s", "d").Type)
+	assert.Equal(t, payload.TypeConfig, ConfigFile("s", "d").Type)
 	assert.Equal(t, os.FileMode(0o644), ConfigFile("s", "d").Mode)
-	assert.Equal(t, TypeDir, Directory("d").Type)
+	assert.Equal(t, payload.TypeDir, Directory("d").Type)
 	assert.Equal(t, os.FileMode(0o755), Directory("d").Mode)
-	assert.Equal(t, TypeTree, Tree("s", "d").Type)
+	assert.Equal(t, payload.TypeTree, Tree("s", "d").Type)
 }
 
 // TestNfpmContents pins the nfpm entries Component.Info hands to nfpm to the

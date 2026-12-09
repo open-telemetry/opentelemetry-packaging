@@ -1,7 +1,7 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-package builder
+package payload
 
 import (
 	"io/fs"
@@ -50,37 +50,37 @@ func payloadFixture(t *testing.T) Contents {
 	require.NoError(t, os.Symlink("libotelinject.so", link))
 
 	return Contents{
-		Tree(treeDir, nodejsInstallDir),
-		RegularFile(write("register.js", "register", 0o600), nodejsInstallDir+"/register.js", 0o644),
-		RegularFile(so, injectorInstallDir+"/libotelinject.so", 0o755),
-		RegularFile(unmoded, injectorInstallDir+"/unmoded", 0),
-		RegularFile(link, injectorInstallDir+"/libotelinject-link.so", 0o755),
-		ConfigFile(conf, injectorConfigDir+"/injector.conf"),
-		Directory(injectorConfigDir + "/conf.d"),
+		Tree(treeDir, "/usr/lib/opentelemetry/nodejs"),
+		RegularFile(write("register.js", "register", 0o600), "/usr/lib/opentelemetry/nodejs/register.js", 0o644),
+		RegularFile(so, "/usr/lib/opentelemetry/injector/libotelinject.so", 0o755),
+		RegularFile(unmoded, "/usr/lib/opentelemetry/injector/unmoded", 0),
+		RegularFile(link, "/usr/lib/opentelemetry/injector/libotelinject-link.so", 0o755),
+		ConfigFile(conf, "/etc/opentelemetry/injector/injector.conf"),
+		Directory("/etc/opentelemetry/injector/conf.d"),
 		RegularFile(so, "/usr/share/doc/opentelemetry-injector/README.md", 0o644),
-		Symlink("../injector/libotelinject.so", installDir+"/lib/libotelinject.so"),
+		Symlink("../injector/libotelinject.so", "/usr/lib/opentelemetry/lib/libotelinject.so"),
 	}
 }
 
-// TestExpandMatchesNfpm compares expand with the nfpm preparation it replaced,
+// TestExpandMatchesNfpm compares Expand with the nfpm preparation it replaced,
 // for both packagers the staging used it for. It goes away with nfpm.
 func TestExpandMatchesNfpm(t *testing.T) {
 	contents := payloadFixture(t)
 
-	got, err := expand(contents)
+	got, err := Expand(contents)
 	require.NoError(t, err)
 
-	kinds := map[string]entryKind{
-		files.TypeFile:            entryFile,
-		files.TypeConfigNoReplace: entryConfig,
-		files.TypeDir:             entryDir,
-		files.TypeImplicitDir:     entryImplicitDir,
-		files.TypeSymlink:         entrySymlink,
+	kinds := map[string]Kind{
+		files.TypeFile:            KindFile,
+		files.TypeConfigNoReplace: KindConfig,
+		files.TypeDir:             KindDir,
+		files.TypeImplicitDir:     KindImplicitDir,
+		files.TypeSymlink:         KindSymlink,
 	}
 
 	for _, packager := range []string{"deb", "rpm"} {
 		t.Run(packager, func(t *testing.T) {
-			prepared, err := files.PrepareForPackager(nfpmContents(contents), stageUmask, packager, false, time.Now())
+			prepared, err := files.PrepareForPackager(toNFPM(contents), Umask, packager, false, time.Now())
 			require.NoError(t, err)
 			require.Len(t, got, len(prepared))
 
@@ -89,64 +89,85 @@ func TestExpandMatchesNfpm(t *testing.T) {
 				kind, ok := kinds[want.Type]
 				require.True(t, ok, "unexpected nfpm type %q", want.Type)
 
-				assert.Equal(t, strings.TrimSuffix(want.Destination, "/"), e.dst, "entry %d", i)
-				assert.Equal(t, kind, e.kind, "kind of %s", e.dst)
-				switch e.kind {
-				case entryFile, entryConfig, entrySymlink:
-					assert.Equal(t, want.Source, e.src, "source of %s", e.dst)
+				assert.Equal(t, strings.TrimSuffix(want.Destination, "/"), e.Destination, "entry %d", i)
+				assert.Equal(t, kind, e.Kind, "kind of %s", e.Destination)
+				switch e.Kind {
+				case KindFile, KindConfig, KindSymlink:
+					assert.Equal(t, want.Source, e.Source, "source of %s", e.Destination)
 				}
 				// nfpm gives a symbolic link the mode of whatever its target
 				// resolves to from the working directory; staging ignores it.
-				if e.kind != entrySymlink {
-					assert.Equal(t, want.Mode(), e.mode, "mode of %s", e.dst)
+				if e.Kind != KindSymlink {
+					assert.Equal(t, want.Mode(), e.Mode, "mode of %s", e.Destination)
 				}
 			}
 		})
 	}
 }
 
+// toNFPM writes contents as the nfpm entries the builder's helpers used to
+// build, for TestExpandMatchesNfpm.
+func toNFPM(contents Contents) files.Contents {
+	types := map[Type]string{
+		TypeFile:    files.TypeFile,
+		TypeConfig:  files.TypeConfigNoReplace,
+		TypeDir:     files.TypeDir,
+		TypeTree:    files.TypeTree,
+		TypeSymlink: files.TypeSymlink,
+	}
+	out := make(files.Contents, 0, len(contents))
+	for _, c := range contents {
+		fc := &files.Content{Type: types[c.Type], Source: c.Source, Destination: c.Destination}
+		if c.Type != TypeTree {
+			fc.FileInfo = &files.ContentFileInfo{Mode: c.Mode}
+		}
+		out = append(out, fc)
+	}
+	return out
+}
+
 func TestExpand(t *testing.T) {
-	entries, err := expand(payloadFixture(t))
+	entries, err := Expand(payloadFixture(t))
 	require.NoError(t, err)
 
-	byDst := map[string]*entry{}
+	byDst := map[string]*Entry{}
 	for i, e := range entries {
-		byDst[e.dst] = e
+		byDst[e.Destination] = e
 		if i > 0 {
 			assert.Less(t, entries[i-1].sortKey(), e.sortKey(), "entries must be sorted")
 		}
 	}
-	get := func(dst string) *entry {
+	get := func(dst string) *Entry {
 		e, ok := byDst[dst]
 		require.True(t, ok, "%s missing from the payload", dst)
 		return e
 	}
 
 	// Parents nobody declared are implicit, with mode 0755.
-	assert.Equal(t, entryImplicitDir, get("/usr").kind)
-	assert.Equal(t, entryImplicitDir, get(injectorInstallDir).kind)
-	assert.Equal(t, fs.FileMode(0o755), get(injectorInstallDir).mode)
+	assert.Equal(t, KindImplicitDir, get("/usr").Kind)
+	assert.Equal(t, KindImplicitDir, get("/usr/lib/opentelemetry/injector").Kind)
+	assert.Equal(t, fs.FileMode(0o755), get("/usr/lib/opentelemetry/injector").Mode)
 
 	// A declared directory, and the tree's own directories, are explicit,
 	// with the tree keeping its modes less the umask.
-	assert.Equal(t, entryDir, get(injectorConfigDir+"/conf.d").kind)
-	assert.Equal(t, entryDir, get(nodejsInstallDir).kind)
-	assert.Equal(t, 0o775|fs.ModeDir, get(nodejsInstallDir+"/node_modules/pkg").mode)
-	assert.Equal(t, 0o700|fs.ModeDir, get(nodejsInstallDir+"/empty").mode)
-	assert.Equal(t, fs.FileMode(0o664), get(nodejsInstallDir+"/node_modules/pkg/index.js").mode)
+	assert.Equal(t, KindDir, get("/etc/opentelemetry/injector/conf.d").Kind)
+	assert.Equal(t, KindDir, get("/usr/lib/opentelemetry/nodejs").Kind)
+	assert.Equal(t, 0o775|fs.ModeDir, get("/usr/lib/opentelemetry/nodejs/node_modules/pkg").Mode)
+	assert.Equal(t, 0o700|fs.ModeDir, get("/usr/lib/opentelemetry/nodejs/empty").Mode)
+	assert.Equal(t, fs.FileMode(0o664), get("/usr/lib/opentelemetry/nodejs/node_modules/pkg/index.js").Mode)
 
 	// The declared mode wins over the source's; no mode takes the source's
 	// less the umask.
-	assert.Equal(t, fs.FileMode(0o755), get(injectorInstallDir+"/libotelinject.so").mode)
-	assert.Equal(t, fs.FileMode(0o664), get(injectorInstallDir+"/unmoded").mode)
+	assert.Equal(t, fs.FileMode(0o755), get("/usr/lib/opentelemetry/injector/libotelinject.so").Mode)
+	assert.Equal(t, fs.FileMode(0o664), get("/usr/lib/opentelemetry/injector/unmoded").Mode)
 
 	// Symbolic links stay links, in a tree and as a file source.
-	assert.Equal(t, entrySymlink, get(nodejsInstallDir+"/node_modules/.bin/cli").kind)
-	assert.Equal(t, "../pkg/bin/cli", get(nodejsInstallDir+"/node_modules/.bin/cli").src)
-	assert.Equal(t, entrySymlink, get(injectorInstallDir+"/libotelinject-link.so").kind)
-	assert.Equal(t, "libotelinject.so", get(injectorInstallDir+"/libotelinject-link.so").src)
+	assert.Equal(t, KindSymlink, get("/usr/lib/opentelemetry/nodejs/node_modules/.bin/cli").Kind)
+	assert.Equal(t, "../pkg/bin/cli", get("/usr/lib/opentelemetry/nodejs/node_modules/.bin/cli").Source)
+	assert.Equal(t, KindSymlink, get("/usr/lib/opentelemetry/injector/libotelinject-link.so").Kind)
+	assert.Equal(t, "libotelinject.so", get("/usr/lib/opentelemetry/injector/libotelinject-link.so").Source)
 
-	assert.Equal(t, entryConfig, get(injectorConfigDir+"/injector.conf").kind)
+	assert.Equal(t, KindConfig, get("/etc/opentelemetry/injector/injector.conf").Kind)
 }
 
 func TestExpandRejects(t *testing.T) {
@@ -202,13 +223,13 @@ func TestExpandRejects(t *testing.T) {
 		},
 		{
 			name:     "an unknown type",
-			contents: Contents{{Type: ContentType(99), Destination: "/a"}},
+			contents: Contents{{Type: Type(99), Destination: "/a"}},
 			want:     "unsupported content type",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := expand(tt.contents)
+			_, err := Expand(tt.contents)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)
 		})
@@ -224,13 +245,13 @@ func TestExpandDirectoryOverImplicit(t *testing.T) {
 		{RegularFile(src, "/a/d/f", 0o644), Directory("/a/d")},
 		{Directory("/a/d"), RegularFile(src, "/a/d/f", 0o644)},
 	} {
-		entries, err := expand(contents)
+		entries, err := Expand(contents)
 		require.NoError(t, err)
 		require.Len(t, entries, 3)
-		assert.Equal(t, "/a", entries[0].dst)
-		assert.Equal(t, entryImplicitDir, entries[0].kind)
-		assert.Equal(t, "/a/d", entries[1].dst)
-		assert.Equal(t, entryDir, entries[1].kind)
-		assert.Equal(t, "/a/d/f", entries[2].dst)
+		assert.Equal(t, "/a", entries[0].Destination)
+		assert.Equal(t, KindImplicitDir, entries[0].Kind)
+		assert.Equal(t, "/a/d", entries[1].Destination)
+		assert.Equal(t, KindDir, entries[1].Kind)
+		assert.Equal(t, "/a/d/f", entries[2].Destination)
 	}
 }
