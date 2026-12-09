@@ -856,7 +856,10 @@ func TestRpmMetapackageRecommendsLanguagePackages(t *testing.T) {
 	assert.True(t, rpmDepsContain(p.Recommends(), "opentelemetry-java-autoinstrumentation1"))
 	assert.True(t, rpmDepsContain(p.Recommends(), "opentelemetry-nodejs-autoinstrumentation1"))
 	assert.True(t, rpmDepsContain(p.Recommends(), "opentelemetry-dotnet-autoinstrumentation1"))
-	assert.True(t, rpmDepsContain(p.Recommends(), "opentelemetry-python-autoinstrumentation1"))
+	// Only next to a supported interpreter: EL 9's python3 is 3.9.
+	assert.True(t, rpmDepsContain(p.Recommends(),
+		"(opentelemetry-python-autoinstrumentation1 if (python(abi) >= 3.10 with python(abi) < 3.14))"))
+	assert.False(t, rpmDepsContain(p.Recommends(), "opentelemetry-python-autoinstrumentation1"))
 }
 
 // rpmPayloadReader opens the decompressed cpio payload of an RPM. nfpm writes

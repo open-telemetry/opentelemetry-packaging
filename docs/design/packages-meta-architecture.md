@@ -332,9 +332,15 @@ It exists so that `apt install opentelemetry` or `yum install opentelemetry` pul
 | Recommends | `opentelemetry-java-autoinstrumentation1` | `opentelemetry-java-autoinstrumentation1` |
 | Recommends | `opentelemetry-nodejs-autoinstrumentation1` | `opentelemetry-nodejs-autoinstrumentation1` |
 | Recommends | `opentelemetry-dotnet-autoinstrumentation1` | `opentelemetry-dotnet-autoinstrumentation1` |
-| Recommends | `opentelemetry-python-autoinstrumentation1` | `opentelemetry-python-autoinstrumentation1` |
+| Recommends | `opentelemetry-python-autoinstrumentation1` | `(opentelemetry-python-autoinstrumentation1 if (python(abi) >= 3.10 with python(abi) < 3.14))` |
 
 Every dependency uses a virtual name rather than a concrete package name.
+
+The RPM recommends the Python package only when a Python version it supports is installed.
+On EL 9, `python3` is Python 3.9, and on Fedora 43 and 44 it is Python 3.14, so there the Python package would only deactivate itself, with a warning in every Python process.
+The bounds follow `supportedPythonVersions` in `packaging/builder/download.go`.
+DEB has no such conditional dependency, and keeps the plain name.
+On a first install that leaves the Python package out, the RPM prints a note that says so and links to the installation docs.
 
 **Why `Depends` for the injector and `Recommends` for language packages.**
 The metapackage uses two dependency strengths:

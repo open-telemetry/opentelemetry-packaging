@@ -195,6 +195,31 @@ func TestWriteOBSSpecMirrorsTheDependencyModel(t *testing.T) {
 	}
 }
 
+// EL 9's python3 is 3.9, which the Python package does not support, so rpm
+// recommends it only next to a supported interpreter, and says when it did not.
+// DEB has no rich dependencies and keeps the plain name.
+func TestWriteOBSSpecMetaRecommendsPythonOnlyWithASupportedInterpreter(t *testing.T) {
+	spec := renderOBSSpec(t, "1.2.3", Meta)
+	rpmRecommends := "Recommends:     (opentelemetry-python-autoinstrumentation1 if (python(abi) >= 3.10 with python(abi) < 3.14))\n"
+
+	debbuild, rpm := vendorBranches(t, spec)
+	assert.Contains(t, debbuild, "Recommends:     opentelemetry-python-autoinstrumentation1\n")
+	assert.NotContains(t, debbuild, "python(abi)")
+	assert.Contains(t, rpm, rpmRecommends)
+	assert.NotContains(t, rpm, "Recommends:     opentelemetry-python-autoinstrumentation1\n")
+
+	rpmOnly := spec[strings.Index(spec, `%if "%{_vendor}" != "debbuild"`):]
+	assert.Contains(t, rpmOnly, "%post\n")
+	assert.Contains(t, rpmOnly, "%posttrans\n")
+	assert.Contains(t, rpmOnly, "--whatprovides opentelemetry-python-autoinstrumentation1")
+}
+
+func TestPythonRecommendsFollowsTheSupportedVersions(t *testing.T) {
+	assert.Equal(t,
+		"(opentelemetry-python-autoinstrumentation1 if (python(abi) >= 3.11 with python(abi) < 3.15))",
+		pythonRecommends([]string{"3.11", "3.12", "3.13", "3.14"}))
+}
+
 // The relationship is Replaces to debbuild and Obsoletes to rpm.
 func TestWriteOBSSpecDisplacementRelations(t *testing.T) {
 	comp := Component{

@@ -245,11 +245,23 @@ sudo dnf install opentelemetry-injector opentelemetry-python-autoinstrumentation
 
 > [!NOTE]
 > On EL 9 (RHEL 9, AlmaLinux 9, Rocky Linux 9), the default `python3` package is Python 3.9, which the Python auto-instrumentation does not support: it needs CPython 3.10 to 3.13.
-> To instrument Python applications, run them on a newer interpreter from AppStream, such as `python3.11` or `python3.12`.
-> See [#217](https://github.com/open-telemetry/opentelemetry-packaging/issues/217).
+> Fedora 43 and 44 have the same problem with Python 3.14.
+> On these hosts, `sudo dnf install opentelemetry` leaves out `opentelemetry-python-autoinstrumentation` unless a supported Python version is installed, and says so.
+> To instrument Python applications, run them on a newer interpreter from AppStream, such as `python3.11` or `python3.12`, and install the Python package by name, which `dnf` does not do on its own after the fact.
 >
 > ```sh
 > sudo dnf install python3.11
+> ```
+>
+> ```sh
+> sudo dnf install opentelemetry-python-autoinstrumentation
+> ```
+>
+> A host that installed the metapackage before this change keeps the Python package on upgrade.
+> If none of its Python versions is supported, remove it, which leaves the metapackage in place.
+>
+> ```sh
+> sudo dnf remove opentelemetry-python-autoinstrumentation
 > ```
 
 ### Installing a specific version

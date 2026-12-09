@@ -64,10 +64,14 @@ type obsSpecData struct {
 	Provides    []string
 	Requires    []string
 	Recommends  []string
-	Suggests    []string
-	Conflicts   []string
-	Replaces    []string
-	Scriptlets  []specScriptlet
+	// RPMRecommends replaces Recommends for rpm, empty when the two agree.
+	RPMRecommends []string
+	Suggests      []string
+	Conflicts     []string
+	Replaces      []string
+	Scriptlets    []specScriptlet
+	// RPMScriptlets run only under rpm: debbuild leaves them out.
+	RPMScriptlets []specScriptlet
 }
 
 // OBSVersionRelease returns the Version and Release fields of the spec.
@@ -137,7 +141,11 @@ func WriteOBSSpec(cfg Config, comp Component, w io.Writer) error {
 		rpmArchs = strings.Join(rpmNames, " ")
 	}
 
-	scriptlets, err := componentScriptlets(cfg, comp)
+	scriptlets, err := componentScriptlets(cfg, comp.PackageName, comp.PostInstall, comp.PreRemove, "")
+	if err != nil {
+		return err
+	}
+	rpmScriptlets, err := componentScriptlets(cfg, comp.PackageName, comp.RPMPostInstall, "", comp.RPMPostTrans)
 	if err != nil {
 		return err
 	}
@@ -149,25 +157,27 @@ func WriteOBSSpec(cfg Config, comp Component, w io.Writer) error {
 		Summary: comp.Description,
 		// debbuild has a Summary tag of its own, as rpm does, so the
 		// description section holds the prose alone.
-		Description: comp.formatDescription("rpm"),
-		License:     cfg.license(),
-		URL:         cfg.homepage(),
-		Packager:    cfg.maintainer(),
-		Section:     cfg.section(),
-		Noarch:      comp.Noarch,
-		PayloadDir:  OBSNoarchDir,
-		DebArchs:    debArchs,
-		RPMArchs:    rpmArchs,
-		Component:   comp.Name,
-		DebFileList: comp.Name + DEBFileListSuffix,
-		RPMFileList: comp.Name + RPMFileListSuffix,
-		Provides:    comp.Relations.Provides,
-		Requires:    comp.Relations.Depends,
-		Recommends:  comp.Relations.Recommends,
-		Suggests:    comp.Relations.Suggests,
-		Conflicts:   comp.Relations.Conflicts,
-		Replaces:    comp.Relations.Replaces,
-		Scriptlets:  scriptlets,
+		Description:   comp.formatDescription("rpm"),
+		License:       cfg.license(),
+		URL:           cfg.homepage(),
+		Packager:      cfg.maintainer(),
+		Section:       cfg.section(),
+		Noarch:        comp.Noarch,
+		PayloadDir:    OBSNoarchDir,
+		DebArchs:      debArchs,
+		RPMArchs:      rpmArchs,
+		Component:     comp.Name,
+		DebFileList:   comp.Name + DEBFileListSuffix,
+		RPMFileList:   comp.Name + RPMFileListSuffix,
+		Provides:      comp.Relations.Provides,
+		Requires:      comp.Relations.Depends,
+		Recommends:    comp.Relations.Recommends,
+		RPMRecommends: comp.Relations.RPMRecommends,
+		Suggests:      comp.Relations.Suggests,
+		Conflicts:     comp.Relations.Conflicts,
+		Replaces:      comp.Relations.Replaces,
+		Scriptlets:    scriptlets,
+		RPMScriptlets: rpmScriptlets,
 	}
 
 	return obsSpecTemplate.Execute(w, data)
@@ -180,13 +190,14 @@ type specScriptlet struct {
 	Body        string
 }
 
-func componentScriptlets(cfg Config, comp Component) ([]specScriptlet, error) {
+func componentScriptlets(cfg Config, packageName, postInstall, preRemove, postTrans string) ([]specScriptlet, error) {
 	sources := []struct {
 		section string
 		file    string
 	}{
-		{"post", comp.PostInstall},
-		{"preun", comp.PreRemove},
+		{"post", postInstall},
+		{"preun", preRemove},
+		{"posttrans", postTrans},
 	}
 
 	var scriptlets []specScriptlet
@@ -200,7 +211,7 @@ func componentScriptlets(cfg Config, comp Component) ([]specScriptlet, error) {
 		}
 		scriptlets = append(scriptlets, specScriptlet{
 			Section:     s.section,
-			PackageName: comp.PackageName,
+			PackageName: packageName,
 			Body:        body,
 		})
 	}

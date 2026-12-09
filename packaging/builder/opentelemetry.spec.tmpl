@@ -99,7 +99,17 @@ Source0:        %{name}-%{version}.tar.gz
 {{ end -}}
 {{ range .Requires }}Requires:       {{ . }}
 {{ end -}}
+{{ if .RPMRecommends -}}
+%if "%{_vendor}" == "debbuild"
 {{ range .Recommends }}Recommends:     {{ . }}
+{{ end -}}
+%else
+{{ range .RPMRecommends }}Recommends:     {{ . }}
+{{ end -}}
+%endif
+{{ else -}}
+{{ range .Recommends }}Recommends:     {{ . }}
+{{ end -}}
 {{ end -}}
 {{ range .Suggests }}Suggests:       {{ . }}
 {{ end -}}
@@ -146,6 +156,15 @@ tar -xzpf %{SOURCE0} -C %{buildroot} --strip-components=3 \
 
 {{ range .Scriptlets }}%{{ .Section }}
 {{ .Body }}
+
+{{ end -}}
+{{ if .RPMScriptlets -}}
+%if "%{_vendor}" != "debbuild"
+{{ range .RPMScriptlets }}%{{ .Section }}
+{{ .Body }}
+
+{{ end -}}
+%endif
 
 {{ end -}}
 %files -f %{payload_arch}/%{filelist}

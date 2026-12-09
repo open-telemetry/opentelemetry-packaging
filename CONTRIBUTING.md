@@ -42,7 +42,7 @@ packaging/
     stage.go                 Payload staging into a buildroot, with generated %files lists
   common/                    Shared assets referenced by the builder
     <lang>/otel-config.yaml   Language-specific declarative configuration file, shipped by that language package (valid as shipped)
-    scripts/                 POSIX lifecycle scripts (postinstall, preuninstall)
+    scripts/                 POSIX lifecycle scripts (postinstall, preuninstall, and the RPM-only metapackage scripts)
     injector/                Config files, man page template, README, release.txt (version pin)
     java/                    "
     nodejs/                  " (plus register.js, the --require entry point with declarative-config support, and its unit tests)
@@ -108,6 +108,7 @@ The `cmd/build-packages` program:
    - `Provides` virtual package names (e.g., `opentelemetry-injector1`)
    - `Suggests` for soft dependencies between language packages and the injector
    - `Recommends` for the metapackage's language package references
+   - `RPMRecommends` for the RPM metapackage, which recommends the Python package only next to a supported Python version
    - Lifecycle scripts, config files, man pages, and documentation
 
 3. **Writes the package file** via nfpm's `Packager.Package()` — produces valid `.deb` or `.rpm` without requiring `dpkg-deb`, `rpmbuild`, or any platform-specific tools.

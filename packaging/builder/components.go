@@ -123,8 +123,32 @@ var Meta = Component{
 			"opentelemetry-dotnet-autoinstrumentation1",
 			"opentelemetry-python-autoinstrumentation1",
 		},
+		// The Python package only works with the interpreters it bundles, so
+		// RPM hosts get it only when one of them is installed. On EL 9 the
+		// system python3 is 3.9, and on Fedora 43 and 44 it is 3.14.
+		RPMRecommends: []string{
+			"opentelemetry-java-autoinstrumentation1",
+			"opentelemetry-nodejs-autoinstrumentation1",
+			"opentelemetry-dotnet-autoinstrumentation1",
+			pythonRecommends(supportedPythonVersions),
+		},
 	},
-	ContentsFunc: metaContents,
+	RPMPostInstall: "postinstall-meta-rpm.sh",
+	RPMPostTrans:   "posttrans-meta-rpm.sh",
+	ContentsFunc:   metaContents,
+}
+
+// pythonRecommends returns the rich RPM dependency that recommends the Python
+// package only when python(abi) is one of the contiguous versions given.
+func pythonRecommends(pythonVersions []string) string {
+	last := pythonVersions[len(pythonVersions)-1]
+	var major, minor int
+	if _, err := fmt.Sscanf(last, "%d.%d", &major, &minor); err != nil {
+		panic(fmt.Sprintf("malformed Python version %q", last))
+	}
+	return fmt.Sprintf(
+		"(opentelemetry-python-autoinstrumentation1 if (python(abi) >= %s with python(abi) < %d.%d))",
+		pythonVersions[0], major, minor+1)
 }
 
 // Each component carries a one-line summary and the paragraphs below it. The

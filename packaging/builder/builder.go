@@ -98,7 +98,10 @@ type Relations struct {
 	Provides   []string
 	Depends    []string
 	Recommends []string
-	Suggests   []string
+	// RPMRecommends, when set, replaces Recommends in RPM packages, which
+	// accept rich dependencies such as "(a if b)" that DEB packages do not.
+	RPMRecommends []string
+	Suggests      []string
 	// Conflicts and Replaces let a package displace another one. A vendor
 	// replacement declares the virtual name in Provides and the concrete
 	// upstream name in both of these, which is what makes the package manager
@@ -135,6 +138,10 @@ type Component struct {
 	// packaging/common/scripts, empty when the component has none.
 	PostInstall string
 	PreRemove   string
+	// RPMPostInstall and RPMPostTrans name lifecycle scripts that only RPM
+	// packages run. A component sets PostInstall or RPMPostInstall, not both.
+	RPMPostInstall string
+	RPMPostTrans   string
 	// ContentsFunc stages the component's payload and returns its contents. It
 	// also returns a cleanup function that removes any staging directories,
 	// which must be called once packaging completes.
@@ -191,6 +198,11 @@ func (c Component) Info(cfg Config, format string) (*nfpm.Info, func(), error) {
 		return nil, cleanup, fmt.Errorf("expanding contents for %s: %w", c.Name, err)
 	}
 
+	recommends := c.Relations.Recommends
+	if format == "rpm" && c.Relations.RPMRecommends != nil {
+		recommends = c.Relations.RPMRecommends
+	}
+
 	info := &nfpm.Info{
 		Name:        c.PackageName,
 		Version:     cfg.Version,
@@ -209,7 +221,7 @@ func (c Component) Info(cfg Config, format string) (*nfpm.Info, func(), error) {
 			Contents:   nfpmContents(contents),
 			Provides:   c.Relations.Provides,
 			Depends:    c.Relations.Depends,
-			Recommends: c.Relations.Recommends,
+			Recommends: recommends,
 			Suggests:   c.Relations.Suggests,
 			Conflicts:  c.Relations.Conflicts,
 			Replaces:   c.Relations.Replaces,
@@ -225,6 +237,12 @@ func (c Component) Info(cfg Config, format string) (*nfpm.Info, func(), error) {
 	}
 	if c.PreRemove != "" {
 		info.Overridables.Scripts.PreRemove = filepath.Join(scriptsDir, c.PreRemove)
+	}
+	if format == "rpm" && c.RPMPostInstall != "" {
+		info.Overridables.Scripts.PostInstall = filepath.Join(scriptsDir, c.RPMPostInstall)
+	}
+	if format == "rpm" && c.RPMPostTrans != "" {
+		info.Overridables.RPM.Scripts.PostTrans = filepath.Join(scriptsDir, c.RPMPostTrans)
 	}
 
 	return info, cleanup, nil
