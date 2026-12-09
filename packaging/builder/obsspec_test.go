@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/goreleaser/nfpm/v2"
-	"github.com/goreleaser/nfpm/v2/files"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,6 +39,9 @@ func TestOBSVersionRelease(t *testing.T) {
 		{name: "development placeholder", version: "0.0.0-dev", wantVersion: "0.0.0~dev", wantRelease: "1"},
 		{name: "release candidate", version: "1.0.0-rc.1", wantVersion: "1.0.0~rc.1", wantRelease: "1"},
 		{name: "build metadata", version: "1.0.0-alpha+build", wantVersion: "1.0.0~alpha+build", wantRelease: "1"},
+		{name: "metadata only", version: "1.2.3+build.5", wantVersion: "1.2.3+build.5", wantRelease: "1"},
+		{name: "short version", version: "1.2", wantVersion: "1.2.0", wantRelease: "1"},
+		{name: "not semver", version: "2026a", wantVersion: "2026a", wantRelease: "1"},
 		{name: "explicit revision", version: "1.2.3", release: "2", wantVersion: "1.2.3", wantRelease: "2"},
 		{name: "empty", version: "", wantErr: true},
 	}
@@ -60,11 +62,13 @@ func TestOBSVersionRelease(t *testing.T) {
 
 // The version must be the one nfpm writes, so a DEB built by debbuild and one
 // built by nfpm from the same tag compare as the same upstream version.
+//
+// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
 func TestOBSVersionReleaseMatchesNfpm(t *testing.T) {
 	packager, err := nfpm.Get("deb")
 	require.NoError(t, err)
 
-	for _, v := range []string{"1.2.3", "0.0.0-dev", "1.0.0-rc.1", "1.0.0-alpha+build"} {
+	for _, v := range []string{"1.2.3", "0.0.0-dev", "1.0.0-rc.1", "1.0.0-alpha+build", "1.2.3+build.5", "1.2", "2026a"} {
 		info, cleanup, err := Meta.Info(testConfig(t, v), "deb")
 		if cleanup != nil {
 			defer cleanup()
@@ -288,8 +292,8 @@ func TestStageOBSWritesAFileListPerFormat(t *testing.T) {
 		Name:        "fixture",
 		PackageName: "opentelemetry-fixture",
 		Description: "fixture",
-		ContentsFunc: func(Config) (files.Contents, func(), error) {
-			return files.Contents{
+		ContentsFunc: func(Config) (Contents, func(), error) {
+			return Contents{
 				regularFile(src, injectorInstallDir+"/libotelinject.so", 0o755),
 				configFile(conf, injectorConfigDir+"/injector.conf"),
 			}, func() {}, nil
@@ -365,8 +369,8 @@ func obsFixtureComponent(t *testing.T, noarch bool) Component {
 		PackageName: "opentelemetry-fixture",
 		Description: "fixture",
 		Noarch:      noarch,
-		ContentsFunc: func(cfg Config) (files.Contents, func(), error) {
-			return files.Contents{
+		ContentsFunc: func(cfg Config) (Contents, func(), error) {
+			return Contents{
 				regularFile(src, installDir+"/fixture/"+cfg.Arch+".bin", 0o755),
 			}, func() {}, nil
 		},

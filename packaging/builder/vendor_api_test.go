@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/goreleaser/nfpm/v2/files"
+	"github.com/open-telemetry/opentelemetry-packaging/packaging/payload"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,13 +28,13 @@ func fixtureComponent(t *testing.T, rel Relations) Component {
 		Description: "Fixture package",
 		Noarch:      true,
 		Relations:   rel,
-		ContentsFunc: func(Config) (files.Contents, func(), error) {
+		ContentsFunc: func(Config) (Contents, func(), error) {
 			dir := t.TempDir()
 			payload := filepath.Join(dir, "payload")
 			if err := os.WriteFile(payload, []byte("payload\n"), 0o644); err != nil {
 				return nil, nil, err
 			}
-			return files.Contents{
+			return Contents{
 				RegularFile(payload, "/usr/lib/opentelemetry/fixture/payload", 0o644),
 			}, func() {}, nil
 		},
@@ -163,12 +164,33 @@ func TestContentHelperAliases(t *testing.T) {
 	assert.Equal(t, directory("d"), Directory("d"))
 	assert.Equal(t, tree("s", "d"), Tree("s", "d"))
 
-	// The nfpm types carry the packaging semantics, so pin them too.
-	assert.Equal(t, "config|noreplace", ConfigFile("s", "d").Type)
-	assert.Equal(t, os.FileMode(0o644), os.FileMode(ConfigFile("s", "d").FileInfo.Mode))
-	assert.Equal(t, "dir", Directory("d").Type)
-	assert.Equal(t, os.FileMode(0o755), os.FileMode(Directory("d").FileInfo.Mode))
-	assert.Equal(t, "tree", Tree("s", "d").Type)
+	// The types carry the packaging semantics, so pin them too.
+	assert.Equal(t, payload.TypeConfig, ConfigFile("s", "d").Type)
+	assert.Equal(t, os.FileMode(0o644), ConfigFile("s", "d").Mode)
+	assert.Equal(t, payload.TypeDir, Directory("d").Type)
+	assert.Equal(t, os.FileMode(0o755), Directory("d").Mode)
+	assert.Equal(t, payload.TypeTree, Tree("s", "d").Type)
+}
+
+// TestNfpmContents pins the nfpm entries Component.Info hands to nfpm to the
+// ones the helpers built when they returned nfpm types, so the nfpm packages
+// stay as they were.
+//
+// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
+func TestNfpmContents(t *testing.T) {
+	got := nfpmContents(Contents{
+		ConfigFile("c", "/etc/c"),
+		RegularFile("f", "/usr/f", 0o755),
+		Directory("/etc/d"),
+		Tree("t", "/usr/t"),
+	})
+	want := files.Contents{
+		{Source: "c", Destination: "/etc/c", Type: "config|noreplace", FileInfo: &files.ContentFileInfo{Mode: 0o644}},
+		{Source: "f", Destination: "/usr/f", FileInfo: &files.ContentFileInfo{Mode: 0o755}},
+		{Destination: "/etc/d", Type: "dir", FileInfo: &files.ContentFileInfo{Mode: 0o755}},
+		{Source: "t", Destination: "/usr/t", Type: "tree"},
+	}
+	assert.Equal(t, want, got)
 }
 
 // TestGenerateManPageArbitraryTemplate covers a vendor naming its man pages
@@ -306,4 +328,61 @@ func TestReleaseIsThePackagingRevision(t *testing.T) {
 			assert.Equal(t, "2", info.Release)
 		})
 	}
+}
+
+// sourceComponent is a component that installs the single file src, so a test
+// can hand both build paths a source of its choosing.
+func sourceComponent(src string) Component {
+	return Component{
+		Name:        "fixture",
+		PackageName: "fixture-autoinstrumentation",
+		Description: "Fixture package",
+		Noarch:      true,
+		ContentsFunc: func(Config) (Contents, func(), error) {
+			return Contents{
+				RegularFile(src, "/usr/lib/opentelemetry/fixture/agent.jar", 0o644),
+			}, func() {}, nil
+		},
+	}
+}
+
+// The nfpm build and the OBS staging must accept the same payloads, so a
+// source nfpm alone would expand, a glob or a directory, fails on both.
+func TestBuildAndStageRejectTheSameSources(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agent-1.0.jar"), []byte("jar"), 0o644))
+
+	for name, src := range map[string]string{
+		"a glob":      filepath.Join(dir, "agent-*.jar"),
+		"a directory": dir,
+	} {
+		t.Run(name, func(t *testing.T) {
+			comp := sourceComponent(src)
+			for _, format := range []string{"deb", "rpm"} {
+				cfg := Config{Version: "1.0.0", Arch: "amd64", OutputDir: t.TempDir()}
+				_, err := Build(cfg, format, comp)
+				assert.Error(t, err, "%s build", format)
+			}
+			root := t.TempDir()
+			err := StageOBS(Config{Version: "1.0.0", Arch: "amd64"}, comp, root, root)
+			assert.Error(t, err, "OBS staging")
+		})
+	}
+}
+
+// A file whose name holds glob metacharacters is a path like any other, on
+// both build paths.
+func TestBuildTakesSourcesLiterally(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "agent-[1].jar")
+	require.NoError(t, os.WriteFile(src, []byte("jar"), 0o644))
+	comp := sourceComponent(src)
+
+	for _, format := range []string{"deb", "rpm"} {
+		cfg := Config{Version: "1.0.0", Arch: "amd64", OutputDir: t.TempDir()}
+		_, err := Build(cfg, format, comp)
+		assert.NoError(t, err, "%s build", format)
+	}
+	root := t.TempDir()
+	assert.NoError(t, StageOBS(Config{Version: "1.0.0", Arch: "amd64"}, comp, root, root))
 }

@@ -10,14 +10,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
-	"github.com/goreleaser/nfpm/v2/files"
+	"github.com/open-telemetry/opentelemetry-packaging/packaging/payload"
 )
-
-// stageUmask matches the nfpm default, so a staged tree gets the same
-// permissions as the same content packaged directly by nfpm.
-const stageUmask = 0o02
 
 // ownedDirPrefixes lists project-owned trees that may be claimed in %files.
 // Their distribution-owned parents must remain unclaimed to avoid conflicts.
@@ -31,9 +26,6 @@ const docDirParent = "/usr/share/doc/"
 
 // fileListFormat describes the %files dialect a staged file list is written in.
 type fileListFormat struct {
-	// packager names the nfpm packager whose content preparation the staging
-	// mirrors, so the tree matches what that packager would have produced.
-	packager string
 	// attrs records ownership and mode on every line. rpmbuild needs them,
 	// because the buildroot is not owned by root. debbuild turns each one
 	// into a chown and chmod command in the postinst, so its lists leave them
@@ -46,8 +38,8 @@ type fileListFormat struct {
 }
 
 var (
-	rpmFileList = fileListFormat{packager: "rpm", attrs: true, configQualifiers: true}
-	debFileList = fileListFormat{packager: "deb"}
+	rpmFileList = fileListFormat{attrs: true, configQualifiers: true}
+	debFileList = fileListFormat{}
 )
 
 // Names of the file lists StageOBS writes beside the payload, one per package format.
@@ -86,21 +78,20 @@ func stageFormats(cfg Config, comp Component, root, filelistDir string, lists []
 		return err
 	}
 
-	for i, list := range lists {
-		// Match nfpm's expansion of trees, globs, and implicit parent directories.
-		prepared, err := files.PrepareForPackager(contents, stageUmask, list.format.packager, false, time.Now())
-		if err != nil {
-			return fmt.Errorf("preparing contents for %s: %w", comp.Name, err)
-		}
+	entries, err := payload.Expand(contents)
+	if err != nil {
+		return fmt.Errorf("expanding contents for %s: %w", comp.Name, err)
+	}
 
-		// The payload is the same whichever packager prepared it, so only the first list writes the tree.
+	for i, list := range lists {
+		// The payload is the same for every list, so only the first one writes the tree.
 		write := i == 0
 
 		var lines []string
-		for _, content := range prepared {
-			line, err := stageContent(content, root, list.format, write)
+		for _, e := range entries {
+			line, err := stageContent(e, root, list.format, write)
 			if err != nil {
-				return fmt.Errorf("staging %s for %s: %w", content.Destination, comp.Name, err)
+				return fmt.Errorf("staging %s for %s: %w", e.Destination, comp.Name, err)
 			}
 			if line != "" {
 				lines = append(lines, line)
@@ -120,73 +111,61 @@ func stageFormats(cfg Config, comp Component, root, filelistDir string, lists []
 	return nil
 }
 
-// stageContent writes a single content entry under root and returns the %files
+// stageContent writes a single entry under root and returns the %files
 // line describing it, or an empty string when the entry needs no line.
 // With write false it only returns the line, for a list over a tree already written.
-func stageContent(content *files.Content, root string, format fileListFormat, write bool) (string, error) {
-	dst := content.Destination
-	target := filepath.Join(root, filepath.FromSlash(dst))
+func stageContent(e *payload.Entry, root string, format fileListFormat, write bool) (string, error) {
+	target := filepath.Join(root, filepath.FromSlash(e.Destination))
 
-	switch content.Type {
-	case files.TypeImplicitDir:
+	switch e.Kind {
+	case payload.KindImplicitDir, payload.KindDir:
 		if write {
-			if err := os.MkdirAll(target, content.Mode()); err != nil {
+			if err := os.MkdirAll(target, e.Mode); err != nil {
 				return "", err
 			}
 		}
 		// Distribution-owned parents must exist in the buildroot but remain
 		// unclaimed; RPM permits unowned directories, though not unpackaged files.
-		if !isOwnedDir(dst) {
+		if e.Kind == payload.KindImplicitDir && !isOwnedDir(e.Destination) {
 			return "", nil
 		}
-		return dirLine(content, format), nil
-	case files.TypeDir:
-		if write {
-			if err := os.MkdirAll(target, content.Mode()); err != nil {
-				return "", err
-			}
-		}
-		return dirLine(content, format), nil
-	case files.TypeSymlink:
+		return dirLine(e, format), nil
+	case payload.KindSymlink:
 		if write {
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return "", err
 			}
-			if err := os.Symlink(content.Source, target); err != nil && !os.IsExist(err) {
+			if err := os.Symlink(e.Source, target); err != nil && !os.IsExist(err) {
 				return "", err
 			}
 		}
 		// A symlink has no meaningful mode of its own in RPM.
-		return filelistPath(dst), nil
-	case files.TypeConfig, files.TypeConfigNoReplace, files.TypeConfigMissingOK:
+		return filelistPath(e.Destination), nil
+	case payload.KindConfig, payload.KindFile:
 		if write {
-			if err := copyStagedFile(content, target); err != nil {
+			if err := copyStagedFile(e, target); err != nil {
 				return "", err
 			}
 		}
-		return fileLine(content, format, configDirective(content.Type, format)), nil
-	case files.TypeFile, "":
-		if write {
-			if err := copyStagedFile(content, target); err != nil {
-				return "", err
-			}
+		directive := ""
+		if e.Kind == payload.KindConfig {
+			directive = configDirective(format)
 		}
-		return fileLine(content, format, ""), nil
+		return fileLine(e, format, directive), nil
 	default:
-		// Reject unused RPM-only types rather than silently omit their files.
-		return "", fmt.Errorf("unsupported content type %q", content.Type)
+		return "", fmt.Errorf("unsupported entry kind %d", int(e.Kind))
 	}
 }
 
-func copyStagedFile(content *files.Content, target string) error {
+func copyStagedFile(e *payload.Entry, target string) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	if err := copyFile(content.Source, target); err != nil {
+	if err := copyFile(e.Source, target); err != nil {
 		return err
 	}
 	// copyFile preserves the source mode; the package mode is what counts.
-	return os.Chmod(target, content.Mode())
+	return os.Chmod(target, e.Mode)
 }
 
 func isOwnedDir(dst string) bool {
@@ -204,50 +183,35 @@ func isOwnedDir(dst string) bool {
 	return false
 }
 
-func dirLine(content *files.Content, format fileListFormat) string {
-	return fileLine(content, format, "%dir")
+func dirLine(e *payload.Entry, format fileListFormat) string {
+	return fileLine(e, format, "%dir")
 }
 
 // fileLine joins a %files directive, the attributes when the format records
 // them, and the quoted path.
-func fileLine(content *files.Content, format fileListFormat, directive string) string {
+func fileLine(e *payload.Entry, format fileListFormat, directive string) string {
 	var parts []string
 	if directive != "" {
 		parts = append(parts, directive)
 	}
 	if format.attrs {
-		parts = append(parts, attr(content))
+		parts = append(parts, attr(e))
 	}
-	return strings.Join(append(parts, filelistPath(content.Destination)), " ")
+	return strings.Join(append(parts, filelistPath(e.Destination)), " ")
 }
 
-func configDirective(contentType string, format fileListFormat) string {
+// configDirective marks a configuration file, which every one of this
+// project's is: kept on upgrade when the administrator changed it.
+func configDirective(format fileListFormat) string {
 	if !format.configQualifiers {
 		return "%config"
 	}
-	switch contentType {
-	case files.TypeConfigNoReplace:
-		return "%config(noreplace)"
-	case files.TypeConfigMissingOK:
-		return "%config(missingok)"
-	default:
-		return "%config"
-	}
+	return "%config(noreplace)"
 }
 
-// attr renders %attr, defaulting ownership to root:root as nfpm does.
-func attr(content *files.Content) string {
-	owner := "root"
-	group := "root"
-	if content.FileInfo != nil {
-		if content.FileInfo.Owner != "" {
-			owner = content.FileInfo.Owner
-		}
-		if content.FileInfo.Group != "" {
-			group = content.FileInfo.Group
-		}
-	}
-	return fmt.Sprintf("%%attr(%04o,%s,%s)", content.Mode().Perm(), owner, group)
+// attr renders %attr. Every payload path is owned by root.
+func attr(e *payload.Entry) string {
+	return fmt.Sprintf("%%attr(%04o,root,root)", e.Mode.Perm())
 }
 
 // filelistPath quotes whitespace and doubles percent signs so RPM parses the

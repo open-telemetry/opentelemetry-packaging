@@ -27,8 +27,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/goreleaser/nfpm/v2/files"
-
 	"github.com/open-telemetry/opentelemetry-packaging/packaging/builder"
 )
 
@@ -67,7 +65,7 @@ var vendorComponent = builder.Component{
 }
 
 // vendorContents stages the two files the package ships.
-func vendorContents(builder.Config) (files.Contents, func(), error) {
+func vendorContents(builder.Config) (builder.Contents, func(), error) {
 	staging, err := os.MkdirTemp("", "acme-java-*")
 	if err != nil {
 		return nil, nil, fmt.Errorf("creating staging directory: %w", err)
@@ -83,7 +81,7 @@ func vendorContents(builder.Config) (files.Contents, func(), error) {
 		return nil, cleanup, fmt.Errorf("writing drop-in: %w", err)
 	}
 
-	return files.Contents{
+	return builder.Contents{
 		builder.RegularFile(agentPath, "/usr/lib/opentelemetry/java/opentelemetry-javaagent.jar", 0o644),
 		builder.RegularFile(dropInPath, "/etc/opentelemetry/injector/conf.d/java.conf", 0o644),
 	}, cleanup, nil

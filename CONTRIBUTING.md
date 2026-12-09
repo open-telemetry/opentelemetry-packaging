@@ -55,6 +55,7 @@ packaging/
     config.json              Supported packages and architectures
     Dockerfile               Shared package extraction and image definition
   obs/                       Minimal OBS API client in place of osc: commit sources, wait for the builds, release (see its README)
+  payload/                   Package payload description and its expansion into the paths to stage
   repo/                      APT and YUM repository generation scripts, and the debbuild rebuild
   tests/                     Integration tests
     metadata/                       Host-side metadata validation (no containers needed)

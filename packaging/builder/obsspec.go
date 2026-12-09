@@ -12,7 +12,7 @@ import (
 	"strings"
 	"text/template"
 
-	"github.com/goreleaser/nfpm/v2"
+	"github.com/Masterminds/semver/v3"
 )
 
 var (
@@ -85,13 +85,16 @@ func OBSVersionRelease(cfg Config) (version, release string, err error) {
 		return "", "", fmt.Errorf("empty version")
 	}
 
-	info := nfpm.WithDefaults(&nfpm.Info{Version: v})
-	version = info.Version
-	if info.Prerelease != "" {
-		version += "~" + info.Prerelease
-	}
-	if info.VersionMetadata != "" {
-		version += "+" + info.VersionMetadata
+	// A version that is not semver is used as it is, as nfpm does.
+	version = v
+	if sv, err := semver.NewVersion(v); err == nil {
+		version = fmt.Sprintf("%d.%d.%d", sv.Major(), sv.Minor(), sv.Patch())
+		if sv.Prerelease() != "" {
+			version += "~" + sv.Prerelease()
+		}
+		if sv.Metadata() != "" {
+			version += "+" + sv.Metadata()
+		}
 	}
 
 	release = cfg.Release

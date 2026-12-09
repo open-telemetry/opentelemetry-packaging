@@ -1,18 +1,15 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package builder creates OpenTelemetry DEB and RPM packages using nfpm.
+// Package builder describes the OpenTelemetry DEB and RPM packages and
+// prepares what builds them.
 //
 // Each component (injector, java, nodejs, dotnet, python, meta) is described as
 // a Component that carries the package metadata declaratively and knows how to
-// stage its payload. The Build function takes a Config, a format string ("deb"
-// or "rpm"), and a Component, and writes the package file to the output
-// directory.
-//
-// Package metadata is deliberately separated from payload staging: the metadata
-// alone drives the RPM spec generation (see spec.go), which must not download
-// any upstream artifact, while the payload staging is shared between the nfpm
-// packagers and the spec-based build (see stage.go).
+// stage its payload, as Contents (see package payload). WriteOBSSources stages the
+// payload into the source archive and spec the Open Build Service builds with
+// rpmbuild and debbuild (see obssources.go, obsspec.go, and stage.go). Build
+// writes the same component as a package file with nfpm.
 package builder
 
 import (
@@ -22,6 +19,8 @@ import (
 
 	"github.com/goreleaser/nfpm/v2"
 	"github.com/goreleaser/nfpm/v2/files"
+
+	"github.com/open-telemetry/opentelemetry-packaging/packaging/payload"
 
 	// Register packagers via init().
 	_ "github.com/goreleaser/nfpm/v2/deb"
@@ -146,7 +145,7 @@ type Component struct {
 // and a cleanup function that removes any staging directories, which the
 // caller must invoke once packaging completes. Naming the type lets code
 // outside this package declare and compose payload builders.
-type ContentsFunc func(cfg Config) (contents files.Contents, cleanup func(), err error)
+type ContentsFunc func(cfg Config) (contents Contents, cleanup func(), err error)
 
 // Arch returns the package architecture for the given format.
 func (c Component) Arch(cfg Config, format string) string {
@@ -177,10 +176,19 @@ func (c Component) formatDescription(format string) string {
 
 // Info stages the component's payload and returns a complete nfpm.Info for it.
 // The returned cleanup function must be called once packaging completes.
+//
+// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
 func (c Component) Info(cfg Config, format string) (*nfpm.Info, func(), error) {
 	contents, cleanup, err := c.ContentsFunc(cfg)
 	if err != nil {
 		return nil, cleanup, err
+	}
+	// The OBS sources are staged with payload.Expand, which takes every Source
+	// literally. Running it here too makes a payload nfpm would accept but the
+	// OBS staging would not, such as a glob or a directory as a file source,
+	// fail on both paths alike.
+	if _, err := payload.Expand(contents); err != nil {
+		return nil, cleanup, fmt.Errorf("expanding contents for %s: %w", c.Name, err)
 	}
 
 	info := &nfpm.Info{
@@ -195,8 +203,10 @@ func (c Component) Info(cfg Config, format string) (*nfpm.Info, func(), error) {
 		Maintainer:  cfg.maintainer(),
 		License:     cfg.license(),
 		Homepage:    cfg.homepage(),
+		// Sources are paths, never patterns, as payload.Expand reads them.
+		DisableGlobbing: true,
 		Overridables: nfpm.Overridables{
-			Contents:   contents,
+			Contents:   nfpmContents(contents),
 			Provides:   c.Relations.Provides,
 			Depends:    c.Relations.Depends,
 			Recommends: c.Relations.Recommends,
@@ -245,6 +255,8 @@ var AllComponents = []Component{
 // It writes nothing to stdout: progress reporting is the caller's business, and
 // the returned path is what a caller needs to report or to hand to a signing or
 // publishing step.
+//
+// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
 func Build(cfg Config, format string, comp Component) (string, error) {
 	info, cleanup, err := comp.Info(cfg, format)
 	if cleanup != nil {
@@ -293,9 +305,29 @@ const (
 	pkgSection = "utils"
 )
 
-// The exported helpers below are the vocabulary for writing a ContentsFunc
-// outside this package. The unexported aliases keep the in-repo components
-// reading as before.
+// Contents and Content are the payload a ContentsFunc returns, described in
+// package payload. The aliases and the helpers below let code outside this
+// repository write a ContentsFunc against this package alone.
+type (
+	Contents = payload.Contents
+	Content  = payload.Content
+)
+
+// ConfigFile creates a Content entry for a configuration file.
+func ConfigFile(src, dst string) *Content { return payload.ConfigFile(src, dst) }
+
+// RegularFile creates a Content entry for a regular file.
+func RegularFile(src, dst string, mode os.FileMode) *Content {
+	return payload.RegularFile(src, dst, mode)
+}
+
+// Directory creates a Content entry for an empty directory.
+func Directory(dst string) *Content { return payload.Directory(dst) }
+
+// Tree creates a Content entry that includes an entire directory tree.
+func Tree(src, dst string) *Content { return payload.Tree(src, dst) }
+
+// The unexported aliases keep the in-repo components reading as before.
 var (
 	configFile  = ConfigFile
 	regularFile = RegularFile
@@ -303,45 +335,28 @@ var (
 	tree        = Tree
 )
 
-// ConfigFile creates a Content entry for a config file (noreplace for RPM).
-func ConfigFile(src, dst string) *files.Content {
-	return &files.Content{
-		Source:      src,
-		Destination: dst,
-		Type:        "config|noreplace",
-		FileInfo: &files.ContentFileInfo{
-			Mode: 0o644,
-		},
+// nfpmContents translates a payload into the entries nfpm packages, the same
+// ones the helpers built when they returned nfpm types.
+//
+// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
+func nfpmContents(contents Contents) files.Contents {
+	out := make(files.Contents, 0, len(contents))
+	for _, c := range contents {
+		fc := &files.Content{Source: c.Source, Destination: c.Destination}
+		switch c.Type {
+		case payload.TypeConfig:
+			fc.Type = files.TypeConfigNoReplace
+		case payload.TypeDir:
+			fc.Type = files.TypeDir
+		case payload.TypeTree:
+			fc.Type = files.TypeTree
+		case payload.TypeSymlink:
+			fc.Type = files.TypeSymlink
+		}
+		if c.Type != payload.TypeTree {
+			fc.FileInfo = &files.ContentFileInfo{Mode: c.Mode}
+		}
+		out = append(out, fc)
 	}
-}
-
-// RegularFile creates a Content entry for a regular file.
-func RegularFile(src, dst string, mode os.FileMode) *files.Content {
-	return &files.Content{
-		Source:      src,
-		Destination: dst,
-		FileInfo: &files.ContentFileInfo{
-			Mode: mode,
-		},
-	}
-}
-
-// Directory creates a Content entry for an empty directory.
-func Directory(dst string) *files.Content {
-	return &files.Content{
-		Destination: dst,
-		Type:        "dir",
-		FileInfo: &files.ContentFileInfo{
-			Mode: 0o755,
-		},
-	}
-}
-
-// Tree creates a Content entry that includes an entire directory tree.
-func Tree(src, dst string) *files.Content {
-	return &files.Content{
-		Source:      src,
-		Destination: dst,
-		Type:        "tree",
-	}
+	return out
 }
