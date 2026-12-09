@@ -6,9 +6,28 @@ from unittest.mock import Mock, patch
 import pytest
 
 from opentelemetry.exporter.otlp.proto.http._common import (
+    _is_request_too_large,
     _is_retryable,
     _load_session_from_envvar,
 )
+
+
+# ── _is_request_too_large ─────────────────────────────────────────────────────
+
+def test_is_request_too_large_over_limit():
+    assert _is_request_too_large(b"12345", 4) is True
+
+
+def test_is_request_too_large_at_limit():
+    assert _is_request_too_large(b"12345", 5) is False
+
+
+def test_is_request_too_large_zero_disables_limit():
+    assert _is_request_too_large(b"12345", 0) is False
+
+
+def test_is_request_too_large_negative_disables_limit():
+    assert _is_request_too_large(b"12345", -1) is False
 
 
 # ── _is_retryable ─────────────────────────────────────────────────────────────
