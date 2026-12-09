@@ -3,14 +3,14 @@
 ## Prerequisites
 
 - **GNU Make 4.0+** (the Makefile uses constructs that GNU Make 3.81 cannot parse)
-- **Go 1.26+** (package builds and tests are pure Go; `.go-version` holds the toolchain CI builds the OBS sources with, which `goenv`, `mise`, and `actions/setup-go` all read)
+- **Go 1.26+** (writes the OBS sources and runs the tests; `.go-version` holds the toolchain CI builds the OBS sources with, which `goenv`, `mise`, and `actions/setup-go` all read)
 - **git** (needed by the package-image metadata unit tests, which construct git histories to exercise build-plan selection)
 - **npm** (needed to fetch the Node.js auto-instrumentation agent from the npm registry)
 - **Python 3 with pip** (needed to fetch the Python auto-instrumentation packages; invoked as `python3 -m pip`)
 - **[uv](https://docs.astral.sh/uv/)** (needed by the Python test targets, which build their virtualenvs with it; `make python-unit-tests` and `make pyproto-unit-tests` stop with an installation hint if it is missing)
-- **A container engine** (Podman or Docker, needed for package-image builds, local repository generation, and integration tests).
+- **A container engine** (Podman or Docker, needed to build packages, which debbuild and rpmbuild do in containers, and for package images, local repository generation, and integration tests).
 
-No Ruby, FPM, or special Docker images are required to build packages.
+No Ruby, FPM, or special Docker images are required to build packages: the rebuild containers use stock Debian, Ubuntu, Fedora, and AlmaLinux images.
 
 macOS ships GNU Make 3.81 as `make`, which fails on this Makefile with `*** unterminated call to function 'shell': missing ')'`.
 Install a current GNU Make with Homebrew and run the targets through `gmake`:
@@ -24,8 +24,7 @@ Every `make` invocation in this document is then `gmake` instead.
 ## Repository layout
 
 ```
-cmd/build-packages/          CLI entry point for building .deb and .rpm packages
-cmd/build-spec/obs/          CLI entry point for writing the specs and source archives built on OBS
+cmd/build-spec/obs/          CLI entry point for writing the specs and source archives that OBS, and the local builds, build
 cmd/package-metadata/        Per-component package metadata and build plans for CI (package images, OBS)
 cmd/obs-publish/             CLI entry point for uploading, building, and releasing one package on OBS
 cmd/repo-mirror/             CLI entry point for verifying and mirroring the signed OBS repositories to R2
@@ -33,8 +32,8 @@ cmd/otel-config-check/       Declarative-config validator shipped inside the Pyt
 pkg/mirror/                 Signed repository verification, sync planning, conditional R2 publishing, and metadata backups (see its README)
   site/                     Templates of the landing pages served at packages.opentelemetry.io
 packaging/
-  builder/                   Go library that drives nfpm to create packages
-    builder.go               Build orchestration, common metadata
+  builder/                   Go library that describes the packages and writes their OBS sources
+    builder.go               Component and Config types, common metadata
     components.go            Per-component definitions (injector, java, nodejs, dotnet, python, meta)
     download.go              Upstream artifact download helpers
     obsspec.go               Unified debbuild and rpmbuild spec generation for the OBS build, one spec per component
@@ -56,15 +55,15 @@ packaging/
     Dockerfile               Shared package extraction and image definition
   obs/                       Minimal OBS API client in place of osc: commit sources, wait for the builds, release (see its README)
   payload/                   Package payload description and its expansion into the paths to stage
-  repo/                      APT and YUM repository generation scripts, and the debbuild rebuild
+  repo/                      debbuild and rpmbuild scripts that build the specs the way OBS does, and the local test repository generation scripts
   tests/                     Integration tests
-    metadata/                       Host-side metadata validation (no containers needed)
+    metadata/                       Host-side metadata validation of the debbuild and rpmbuild output
     images/                         Package-image contents and copy tests
     pyprotogrpc/                    Pure-Python gRPC transport tests against the otel-sink (host-side)
     {python,java,nodejs,dotnet}/    Matrix E2E tests (deb+rpm × base images) asserting via the otel-sink
                                     (python/ also hosts the sitecustomize.py interpreter compatibility tests)
     lifecycle/                      Package lifecycle tests (preload scripts, config handling, install/remove scenarios)
-    vendor/                         Vendor replacement tests (plus mkvendor/, the mock acme package builder)
+    vendor/                         Vendor replacement tests (plus mkvendor/, which writes the mock acme package's OBS sources)
     shared/                         Shared test application sources
 testutil/                    Shared Go test helpers
   otelsink/                  In-process OTLP sink + typed assertion API for E2E tests
@@ -73,8 +72,12 @@ docs/design/                 Architecture and design documents
 
 ## How package builds work
 
-Packages are created using the [nfpm](https://github.com/goreleaser/nfpm) Go library.
-The `cmd/build-packages` program:
+Packages are built in two steps, the same on the Open Build Service (OBS), in CI, and locally.
+`cmd/build-spec/obs` writes, for each component, a spec and a source archive holding the staged payload for every architecture.
+debbuild and rpmbuild then build that spec: on OBS for the published repositories, and in containers (`make deb-packages`, `make rpm-packages`) for local builds, tests, and package images.
+OBS builds have no network access, so everything below happens while the sources are written, and the spec only copies the staged payload into place.
+
+`cmd/build-spec/obs`:
 
 1. **Downloads upstream artifacts** from their respective release channels:
    - `libotelinject.so` from [opentelemetry-injector](https://github.com/open-telemetry/opentelemetry-injector) GitHub Releases
@@ -104,13 +107,13 @@ The `cmd/build-packages` program:
    The builder writes the set it resolved into the script by replacing the `_SUPPORTED_PYTHON_MINORS` line marked with the `supported-python-minors` comment, and the script's version gate is a membership test against that set.
    Change `supportedPythonVersions` and the gate follows; never edit that line by hand.
 
-2. **Constructs an `nfpm.Info`** for each component with the correct metadata:
+2. **Stages the payload** for every architecture into the source archive (`stage.go`, `obssources.go`): files, config files, directories, trees, and symbolic links, as `packaging/payload` expands them, with a file list for each package format beside each tree.
+
+3. **Writes the spec** (`obsspec.go`, `opentelemetry.spec.tmpl`) with the component's metadata:
    - `Provides` virtual package names (e.g., `opentelemetry-injector1`)
    - `Suggests` for soft dependencies between language packages and the injector
    - `Recommends` for the metapackage's language package references
-   - Lifecycle scripts, config files, man pages, and documentation
-
-3. **Writes the package file** via nfpm's `Packager.Package()` — produces valid `.deb` or `.rpm` without requiring `dpkg-deb`, `rpmbuild`, or any platform-specific tools.
+   - Lifecycle scriptlets, config files (`%config(noreplace)`), man pages, and documentation
 
 ### Where package metadata lives
 
@@ -118,11 +121,11 @@ Each component in `components.go` declares its identity and lifecycle metadata a
 That separation has one purpose: the metadata alone is enough to generate an RPM spec, so `obsspec.go` can render one without downloading a single upstream artifact.
 
 Add or change a package relationship in `components.go` and nothing else.
-Every producer reads it from there: nfpm through `Component.Info`, and rpmbuild and debbuild through the specs generated from it.
+rpmbuild and debbuild read it from there, through the specs generated from it.
 
 ### Dependencies rpmbuild adds
 
-An RPM built by rpmbuild from the spec of the Open Build Service build, rather than by nfpm, also gets dependencies generated automatically from the payload.
+An RPM built by rpmbuild also gets dependencies generated automatically from the payload.
 The Node.js package gains `Requires: /usr/bin/node`, the Python package `Requires: /usr/bin/python3`, and both the .NET and Python packages pick up the glibc symbol versions their bundled binaries need.
 Those requirements are kept, since they are real constraints on where a package can install.
 
@@ -179,10 +182,10 @@ To check that a component's sources are reproducible, write them twice with the 
 make check-reproducible-obs-sources-python
 ```
 
-Some properties of the DEBs differ from the nfpm packages, and are worth knowing:
+Some properties of the DEBs are worth knowing:
 
-- The DEB version is the upstream version written the way nfpm would (`1.0.0~rc.1` for `1.0.0-rc.1`), followed by a revision that OBS sets from its own commit and build counters (`-2.1`). A packaging-only change keeps the version and gets a higher revision, so it still upgrades.
-- The spec sets `AutoReq: no`, so the dependencies are exactly those in `components.go`, as with nfpm.
+- The DEB version is the upstream version with a semver pre-release after a tilde (`1.0.0~rc.1` for `1.0.0-rc.1`), followed by a revision that OBS sets from its own commit and build counters (`-2.1`). A packaging-only change keeps the version and gets a higher revision, so it still upgrades.
+- The spec sets `AutoReq: no` for debbuild, so the dependencies are exactly those in `components.go`.
 - The file lists declare no `%attr`: debbuild would turn each one into a `chown` and `chmod` in the `postinst`. The modes come from the source archive instead, and the spec sets umask 022 for the directories and man pages debbuild creates itself.
 - debbuild writes no `md5sums` control file. dpkg generates the equivalent at unpack time, so `dpkg --verify` and `debsums` work on an installed package either way; what remains is the advisory lintian `no-md5sums-control-file` tag.
 - The compression follows the build distribution's `dpkg` default: xz on Debian, zstd on Ubuntu.
@@ -281,20 +284,19 @@ make deb-package-injector
 make rpm-package-java
 ```
 
-Specify version and architecture:
+Specify the architecture:
 
 ```sh
-make packages VERSION=1.0.0 ARCH=arm64
+make packages ARCH=arm64
 ```
 
-Under the hood, `make packages` runs:
+Each package takes the version of the upstream agent it ships, from its version pin (see "Upstream version pins").
+`make packages` writes the OBS sources (`make obs-sources`) and then builds them with `make deb-rebuild-container` and `make obs-rpm-rebuild-container`.
+The DEBs land in `build/deb-rebuild/` and the RPMs in `build/rpm-rebuild/`; a single component goes to `build/deb-rebuild-<component>/` or `build/rpm-rebuild-<component>/`, so it leaves the full build alone.
+`DEB_REBUILD_IMAGE` and `RPM_REBUILD_IMAGE` select the build distribution, as described in "Building the sources locally".
 
-```sh
-go run ./cmd/build-packages -version <VERSION> -arch <ARCH> -format all -output build/packages
-```
-
-The Python package ships the `otel-config-check` validator, which the make targets cross-compile beforehand (`make otel-config-check`, producing `build/bin/otel-config-check-<arch>`).
-When invoking `build-packages` directly for the Python component, build that binary first, or point `-config-check-binary` at one.
+The Python package ships the `otel-config-check` validator, which the make targets cross-compile for every architecture beforehand (`make otel-config-check-all`, producing `build/bin/otel-config-check-<arch>`).
+When invoking `cmd/build-spec/obs` directly for the Python component, build those binaries first, or point `-config-check-dir` at them.
 
 ### Building package images
 
@@ -362,14 +364,17 @@ These tests execute an unmodified application under real interpreters (`python:2
 make integration-test-sitecustomize
 ```
 
-### Metadata tests (fast, no containers)
+### Metadata tests (containers required)
 
 Validate that built packages declare correct `Provides`, `Depends`, `Suggests`, `Recommends`, and contain the expected files.
 These tests parse `.deb` and `.rpm` files natively in Go using [pault.ag/go/debian](https://pkg.go.dev/pault.ag/go/debian/deb) and [cavaliergopher/rpm](https://pkg.go.dev/github.com/cavaliergopher/rpm) — no `dpkg-deb` or `rpm` CLI tools needed.
+The tests themselves run on the host, but the packages they check are built with debbuild and rpmbuild in containers.
 
 ```sh
 make integration-test-metadata
 ```
+
+It builds both formats and runs the tests over each; `PACKAGES_DIR` points them at any other directory of packages, and they skip when it is unset.
 
 ### Package-image tests (containers required)
 
@@ -387,11 +392,24 @@ See [the image Make tasks](packaging/images/README.md#make-tasks) for per-compon
 End-to-end tests install packages in Debian/Fedora containers from a local APT/YUM repository, start instrumented applications, and verify telemetry output.
 The aggregate target also builds and tests package images.
 
-Run all integration tests (builds packages, local repositories, and package images first):
+The tests install the packages the rebuild targets wrote, so build them first, together with the next-version injector and the mock vendor package the lifecycle and vendor tests need:
+
+```sh
+make deb-test-packages
+```
+
+```sh
+make rpm-test-packages
+```
+
+Then run all integration tests (they create the local repositories and build the package images first):
 
 ```sh
 make integration-tests
 ```
+
+A test target whose packages are missing stops and names the target that builds them.
+It does not build them itself, so that CI, which downloads the packages from the rebuild jobs, does not build them again.
 
 Run a specific format and language combination:
 
@@ -412,7 +430,7 @@ The DEB targets also run the per-language declarative-configuration scenarios (`
 ### Lifecycle and vendor tests (containers required)
 
 The lifecycle tests validate the injector's `/etc/ld.so.preload` scripts, config file handling across remove, purge, and upgrade, and install/remove dependency scenarios.
-The vendor tests validate the vendor replacement mechanism using a mock `acme-java-autoinstrumentation` package built by `packaging/tests/vendor/mkvendor`.
+The vendor tests validate the vendor replacement mechanism using a mock `acme-java-autoinstrumentation` package, whose OBS sources `packaging/tests/vendor/mkvendor` writes with the same `packaging/builder` API a vendor uses.
 
 ```sh
 make integration-test-deb-lifecycle
@@ -422,12 +440,16 @@ make integration-test-deb-lifecycle
 make integration-test-rpm-vendor
 ```
 
-The upgrade scenarios install from a second local repository (`build/local-repo/{apt,rpm}-next`) serving an injector built at `NEXT_VERSION` (defaults to `VERSION.1`) with a modified `default_env.conf`.
-The vendor scenarios install from a third local repository (`build/local-repo/{apt,rpm}-vendor`) so the E2E suites never see two providers of the same virtual package.
-The Makefile stages all of these automatically as target prerequisites.
+The upgrade scenarios install from a second local repository (`build/local-repo/{apt,rpm}-next`) serving an injector built at `NEXT_VERSION` (defaults to the injector's version pin followed by `.1`) with a modified `default_env.conf`; `make deb-next-package` and `make rpm-next-package` build it.
+The vendor scenarios install from a third local repository (`build/local-repo/{apt,rpm}-vendor`) so the E2E suites never see two providers of the same virtual package; `make deb-vendor-package` and `make rpm-vendor-package` build it.
+The Makefile creates the local repositories as target prerequisites, from those packages.
 
 The Python integration tests run on the architecture of the containers your engine starts.
 The package is architecture-specific, so build it for that architecture — for example, on an arm64 host:
+
+```sh
+make ARCH=arm64 rpm-test-packages
+```
 
 ```sh
 make ARCH=arm64 integration-test-rpm-python

@@ -399,7 +399,7 @@ JMX_SCRAPER_CONFIG=/etc/opentelemetry/jmx-scraper/config.properties
 The leading `-` makes the environment file optional; the unit still uses its default config path if that file is removed.
 To use a config file elsewhere, a user edits `jmx-scraper.env` and restarts the service.
 To select a different JVM, a user sets `PATH=/opt/myjdk/bin:/usr/bin:/bin` in that file before restarting the service.
-Both config files have nfpm type `config|noreplace`, so package upgrades preserve these overrides.
+Both config files are `%config(noreplace)`, so package upgrades preserve these overrides.
 
 The Java runtime is a soft dependency: a suitable JRE/JDK can already be present on the host through a distribution package, a version manager (e.g., SDKMAN!), or a manually installed JDK, and a hard `Depends` would conflict with whichever one is already providing `java`.
 `apt`/`dnf` still surface the suggestion so users without a JVM know what to install, but package installation and removal never blocks on it.
@@ -542,7 +542,7 @@ The vendor package then declares `Provides: opentelemetry-java-autoinstrumentati
 ### Vendor package recipe
 
 A vendor building a replacement for, say, the Java auto-instrumentation package needs the following metadata.
-The examples below use [FPM](https://fpm.readthedocs.io/) syntax, but any packaging tool (nfpm, rpmbuild, dpkg-buildpackage) works as long as it sets the same fields:
+The examples below use [FPM](https://fpm.readthedocs.io/) syntax, but any packaging tool (rpmbuild, debbuild, dpkg-buildpackage, nfpm) works as long as it sets the same fields:
 
 ```bash
 # DEB
@@ -628,7 +628,7 @@ apt install opentelemetry-java-autoinstrumentation
 
 > [!NOTE]
 > This section documents gaps in the original [POC](https://github.com/open-telemetry/opentelemetry-injector/pull/239) in the OpenTelemetry Injector repository.
-> All gaps listed below have been addressed in the current implementation in `opentelemetry-packaging` using nfpm (see `packaging/builder/`).
+> All gaps listed below have been addressed in the current implementation in `opentelemetry-packaging` (see `packaging/builder/`).
 
 The POC implements most of the architecture above but had the following gaps relative to the proposed design:
 
@@ -873,12 +873,13 @@ No longer maintained.
 
 ### Packaging tool
 
-All packages are built with [nfpm](https://github.com/goreleaser/nfpm) as a Go library, for both DEB and RPM (see `packaging/builder/`).
-Package creation requires no FPM, Ruby, or Docker.
+All packages are built from one generated spec per component, with debbuild for DEB and rpmbuild for RPM, on the Open Build Service and, in containers, in CI and locally (see `packaging/builder/` and [package-publishing.md](package-publishing.md)).
+Go stages the payload into the spec's source archive beforehand, so the build itself compiles and downloads nothing.
+Package creation requires no FPM or Ruby.
 
 ### RPM weak dependencies
 
-The upstream packages use nfpm, which supports `Suggests` and `Recommends` as first-class fields for both DEB and RPM.
+The upstream packages declare `Suggests` and `Recommends` as spec tags, which rpmbuild and debbuild both support for RPM and DEB.
 
 Vendors using FPM should note that FPM does not have a native `--rpm-suggests` flag ([jordansissel/fpm#1457](https://github.com/jordansissel/fpm/issues/1457)).
 The `--rpm-tag` flag injects arbitrary directives into the RPM spec header, so `Suggests` is expressed as:
