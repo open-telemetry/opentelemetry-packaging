@@ -249,6 +249,20 @@ DEB repositories remain flat repositories, and RPM indexes retain their content-
 Requests to `https://packages.opentelemetry.io` receive an HTTP 302 redirect to the same path on `https://opentelemetry.cdn.cncf.io`.
 The mirror generates `rpm/opentelemetry.repo` with repository and signing-key URLs on `packages.opentelemetry.io` and enables both `gpgcheck=1` and `repo_gpgcheck=1`.
 
+### Landing pages
+
+The mirror renders `index.html` at the bucket root, with instructions for every repository, and `index.html` at the root of each repository, with instructions for that repository only.
+The templates in [`pkg/mirror/site/`](../../pkg/mirror/site) follow the look of opentelemetry.io, but each rendered page is a standalone HTML file with inline styles and no external dependencies.
+Commands in the pages use `MIRROR_BASE_URL`, like the generated RPM repo file, so a fork's pages point at its own mirror.
+
+Pages are compared with the bucket on every run and written after the repository metadata, so a page never describes a repository whose metadata is not in the bucket yet.
+Like metadata writes, page writes are conditional on the ETag read during planning.
+Pages carry `Cache-Control: public, max-age=3600` instead of `no-cache`: they have no consistency requirement with other objects, so caching them for an hour only delays page edits.
+A push to `main` that changes the templates or `pkg/mirror/site.go` runs the mirror, so page changes do not wait for a package release.
+
+R2 custom domains do not serve an index document for a directory path.
+A URL rewrite rule on the CDN zone therefore serves `index.html` for every path on `opentelemetry.cdn.cncf.io` that ends in `/`, which APT and DNF never request.
+
 ### Verification and immutability
 
 The origin is `downloadcontent.opensuse.org`, which serves OBS files directly, with `download.opensuse.org` as a fallback when a request or checksum fails.

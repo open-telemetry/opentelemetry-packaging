@@ -1,0 +1,225 @@
+{{/*
+Copyright The OpenTelemetry Authors
+SPDX-License-Identifier: Apache-2.0
+
+The shared page layout. Every rendered page is a standalone HTML file: the
+styles, the logo, and the small copy-to-clipboard script are inline, so the
+pages load nothing from opentelemetry.io or any other host.
+*/ -}}
+{{define "layout" -}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{template "title" .}} | OpenTelemetry</title>
+<meta name="description" content="{{template "description" .}}">
+<link rel="canonical" href="{{.BaseURL}}/{{.Path}}">
+<meta name="color-scheme" content="light dark">
+<style>
+:root {
+  --otel-blue: #4f62ad;
+  --otel-navbar: #3d4c86;
+  --otel-yellow: #f5a800;
+  --body-bg: #fff;
+  --body-color: #212529;
+  --muted: #6c757d;
+  --link: #4f62ad;
+  --border: #dee2e6;
+  --code-bg: #f8f9fa;
+  --code-color: #d63384;
+  --note-bg: #eef1fa;
+  --tab-bg: #e9ecef;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", "Liberation Sans", Arial, sans-serif;
+  --font-mono: SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --body-bg: #212529;
+    --body-color: #dee2e6;
+    --muted: #adb5bd;
+    --link: #959fcd;
+    --border: #495057;
+    --code-bg: #2b3035;
+    --code-color: #e685b5;
+    --note-bg: #2a3150;
+    --tab-bg: #343a40;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--body-color);
+  background: var(--body-bg);
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+a { color: var(--link); }
+a:hover { color: var(--otel-yellow); }
+.skip-link { position: absolute; left: -999px; }
+.skip-link:focus { left: 1rem; top: 1rem; z-index: 10; background: var(--body-bg); padding: .5rem 1rem; }
+
+/* Navbar, after the opentelemetry.io Docsy theme. */
+.navbar {
+  background: var(--otel-navbar);
+  border-bottom: 1px solid var(--border);
+  min-height: 4.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1.5rem;
+  padding: .5rem max(1rem, env(safe-area-inset-left));
+}
+.navbar-brand { display: inline-flex; align-items: center; }
+.navbar-brand svg { height: 2.25rem; width: auto; display: block; }
+.navbar-nav { display: flex; flex-wrap: wrap; gap: .25rem 1rem; list-style: none; margin: 0 0 0 auto; padding: 0; }
+.navbar-nav a { color: rgba(255, 255, 255, .75); text-decoration: none; font-weight: 500; }
+.navbar-nav a:hover, .navbar-nav a[aria-current] { color: var(--otel-yellow); }
+
+/* Content column with an "On this page" sidebar on wide screens. */
+.page {
+  flex: 1;
+  width: 100%;
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 3rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2rem;
+}
+@media (min-width: 62rem) {
+  .page { grid-template-columns: minmax(0, 1fr) 14rem; }
+}
+.breadcrumbs { list-style: none; display: flex; flex-wrap: wrap; margin: 0 0 1rem; padding: 0; color: var(--muted); font-size: .9rem; }
+.breadcrumbs li + li::before { content: "/"; padding: 0 .5rem; }
+.content { min-width: 0; max-width: 52rem; }
+.content h1 { font-size: 2.5rem; font-weight: 700; line-height: 1.2; margin: 0 0 1rem; }
+.content h2 { font-size: 1.75rem; font-weight: 500; line-height: 1.2; margin: 2.5rem 0 1rem; }
+.content h3 { font-size: 1.35rem; font-weight: 500; line-height: 1.2; margin: 2rem 0 .75rem; }
+.content h2[id], .content h3[id] { scroll-margin-top: 1rem; }
+.lead { font-size: 1.25rem; font-weight: 300; }
+.toc { font-size: .9rem; border-left: 1px solid var(--border); padding-left: 1rem; align-self: start; position: sticky; top: 1rem; }
+.toc h2 { font-size: .9rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 .5rem; }
+.toc ul { list-style: none; margin: 0; padding: 0; }
+.toc ul ul { padding-left: 1rem; }
+.toc a { text-decoration: none; color: var(--body-color); display: block; padding: .15rem 0; }
+.toc a:hover { color: var(--link); }
+@media (max-width: 61.99rem) { .toc { display: none; } }
+
+/* Code. */
+code { font-family: var(--font-mono); font-size: .875em; color: var(--code-color); overflow-wrap: anywhere; }
+td code { overflow-wrap: normal; }
+pre { position: relative; margin: 1rem 0 1.5rem; background: var(--code-bg); border: 1px solid var(--border); border-radius: .375rem; }
+pre code { display: block; color: var(--body-color); padding: 1rem 3.5rem 1rem 1rem; overflow-x: auto; white-space: pre; overflow-wrap: normal; }
+.copy {
+  position: absolute; top: .4rem; right: .4rem;
+  font: 500 .75rem var(--font-sans);
+  color: var(--muted); background: var(--body-bg);
+  border: 1px solid var(--border); border-radius: .25rem;
+  padding: .2rem .5rem; cursor: pointer;
+}
+.copy:hover { color: var(--link); border-color: var(--link); }
+
+/* Tables. */
+.table-wrap { overflow-x: auto; margin: 1rem 0 1.5rem; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; vertical-align: top; padding: .5rem .75rem; border-bottom: 1px solid var(--border); }
+th { border-bottom-width: 2px; }
+
+/* Notes, after the Docsy "alert" shortcode. */
+.note { background: var(--note-bg); border-left: 4px solid var(--otel-blue); padding: .75rem 1rem; margin: 1.5rem 0; border-radius: 0 .375rem .375rem 0; }
+.note.warning { border-left-color: var(--otel-yellow); }
+.note > :first-child { margin-top: 0; }
+.note > :last-child { margin-bottom: 0; }
+.note-title { font-weight: 700; display: block; }
+
+/* Tabs that work without JavaScript: one radio input per tab. */
+.tabs { margin: 1rem 0 2rem; display: flex; flex-wrap: wrap; }
+.tabs > input { position: absolute; opacity: 0; pointer-events: none; }
+.tabs > label {
+  order: 1; cursor: pointer; padding: .5rem 1rem; margin-right: .125rem;
+  border: 1px solid transparent; border-bottom: 0; border-radius: .375rem .375rem 0 0;
+  color: var(--link); font-weight: 500;
+}
+.tabs > label:hover { background: var(--tab-bg); }
+.tabs > .tab-panel { order: 2; width: 100%; display: none; border-top: 1px solid var(--border); padding-top: .5rem; }
+.tabs > input:checked + label { color: var(--body-color); border-color: var(--border); background: var(--body-bg); margin-bottom: -1px; position: relative; z-index: 1; }
+.tabs > input:checked + label + .tab-panel { display: block; }
+.tabs > input:focus-visible + label { outline: 2px solid var(--otel-blue); outline-offset: 2px; }
+
+details { margin: .5rem 0; border: 1px solid var(--border); border-radius: .375rem; padding: .25rem 1rem; }
+details[open] { padding-bottom: .25rem; }
+summary { cursor: pointer; font-weight: 500; padding: .25rem 0; }
+
+/* Footer. */
+.footer { background: #212529; color: #fff; padding: 2rem 1rem; font-size: .9rem; }
+.footer-inner { max-width: 76rem; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 1rem 2rem; justify-content: space-between; }
+.footer ul { list-style: none; display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin: 0; padding: 0; }
+.footer a { color: rgba(255, 255, 255, .8); }
+.footer a:hover { color: var(--otel-yellow); }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<header class="navbar">
+  <a class="navbar-brand" href="https://opentelemetry.io/">{{template "logo"}}</a>
+  <ul class="navbar-nav">
+    <li><a href="{{.BaseURL}}/"{{if eq .Path ""}} aria-current="page"{{end}}>Packages</a></li>
+    <li><a href="https://opentelemetry.io/docs/">Docs</a></li>
+    <li><a href="https://opentelemetry.io/blog/">Blog</a></li>
+    <li><a href="https://github.com/open-telemetry/opentelemetry-packaging">GitHub</a></li>
+  </ul>
+</header>
+<div class="page">
+  <main class="content" id="content">
+    <ol class="breadcrumbs" aria-label="Breadcrumbs">
+      <li><a href="https://opentelemetry.io/">OpenTelemetry</a></li>
+      {{if .Repo}}<li><a href="{{.BaseURL}}/">Packages</a></li>
+      <li aria-current="page">{{.Repo.Title}}</li>{{else}}<li aria-current="page">Packages</li>{{end}}
+    </ol>
+    {{template "content" .}}
+  </main>
+  <nav class="toc" aria-labelledby="toc-title">
+    <h2 id="toc-title">On this page</h2>
+    {{template "toc" .}}
+  </nav>
+</div>
+<footer class="footer">
+  <div class="footer-inner">
+    <ul>
+      <li><a href="https://opentelemetry.io/docs/platforms/linux/">Linux documentation</a></li>
+      <li><a href="https://github.com/open-telemetry/opentelemetry-packaging">Source code</a></li>
+      <li><a href="https://github.com/open-telemetry/opentelemetry-packaging/issues">Report an issue</a></li>
+      <li><a href="https://cloud-native.slack.com/archives/C0AD17NMBLZ">Slack #otel-packaging</a></li>
+      <li><a href="https://www.linuxfoundation.org/legal/privacy-policy">Privacy policy</a></li>
+      <li><a href="https://www.linuxfoundation.org/legal/trademark-usage">Trademark usage</a></li>
+    </ul>
+    <span>&copy; 2019&ndash;present OpenTelemetry Authors | Docs <a href="https://creativecommons.org/licenses/by/4.0">CC BY 4.0</a></span>
+  </div>
+</footer>
+<script>
+// Adds a copy button to every command. Without JavaScript the commands remain
+// selectable as usual.
+document.querySelectorAll("pre > code").forEach(function (code) {
+  if (!navigator.clipboard) return;
+  var button = document.createElement("button");
+  button.type = "button";
+  button.className = "copy";
+  button.textContent = "Copy";
+  button.addEventListener("click", function () {
+    navigator.clipboard.writeText(code.textContent.replace(/\n$/, "")).then(function () {
+      button.textContent = "Copied";
+      setTimeout(function () { button.textContent = "Copy"; }, 1500);
+    });
+  });
+  code.parentNode.appendChild(button);
+});
+</script>
+</body>
+</html>
+{{- end}}

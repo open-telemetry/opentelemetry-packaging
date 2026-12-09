@@ -31,6 +31,7 @@ cmd/obs-publish/             CLI entry point for uploading, building, and releas
 cmd/repo-mirror/             CLI entry point for verifying and mirroring the signed OBS repositories to R2
 cmd/otel-config-check/       Declarative-config validator shipped inside the Python package
 pkg/mirror/                 Signed repository verification, sync planning, conditional R2 publishing, and metadata backups (see its README)
+  site/                     Templates of the landing pages served at packages.opentelemetry.io
 packaging/
   builder/                   Go library that drives nfpm to create packages
     builder.go               Build orchestration, common metadata

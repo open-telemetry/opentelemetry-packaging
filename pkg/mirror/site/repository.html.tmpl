@@ -1,0 +1,47 @@
+{{/*
+Copyright The OpenTelemetry Authors
+SPDX-License-Identifier: Apache-2.0
+
+The page served at the root of one repository, such as /debian/: the
+instructions for that distribution only.
+*/ -}}
+{{define "title"}}{{.Repo.Title}} packages{{end}}
+{{define "description"}}Install the OpenTelemetry auto-instrumentation packages on {{.Repo.Title}} from the signed {{.Repo.Format}} repository.{{end}}
+
+{{define "toc" -}}
+<ul>
+  <li><a href="#packages">Packages</a></li>
+  <li><a href="#{{.Repo.Name}}-repository">Add the repository</a></li>
+  <li><a href="#{{.Repo.Name}}-installation">Install the packages</a></li>
+  <li><a href="#next-steps">Next steps</a></li>
+  <li><a href="#other-distributions">Other distributions</a></li>
+</ul>
+{{- end}}
+
+{{define "content" -}}
+<h1>OpenTelemetry packages for {{.Repo.Title}}</h1>
+<p class="lead">This directory is the signed {{.Repo.Format}} repository of the OpenTelemetry auto-instrumentation packages for {{.Repo.Title}}.
+Add it to your package manager to install and update the packages.</p>
+<p>This repository supports {{.Repo.Releases}}, on <code>x86_64</code> and <code>aarch64</code>.
+The repository is meant for your package manager rather than your browser, so it has no directory listing.</p>
+
+<h2 id="packages">Packages</h2>
+{{template "packages" .}}
+
+<h2 id="{{.Repo.Name}}-repository">Add the repository</h2>
+{{template "repository" .Repo}}
+
+<h2 id="{{.Repo.Name}}-installation">Install the packages</h2>
+{{template "install" .Repo}}
+
+<h2 id="next-steps">Next steps</h2>
+{{template "next-steps" .}}
+
+<h2 id="other-distributions">Other distributions</h2>
+<p>Instructions for every supported distribution are on the <a href="{{.BaseURL}}/">overview page</a>.</p>
+<ul>
+{{- range .Repos}}{{if ne .Name $.Repo.Name}}
+<li><a href="{{.URL}}/">{{.Title}}</a></li>
+{{- end}}{{end}}
+</ul>
+{{- end}}

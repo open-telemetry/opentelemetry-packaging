@@ -4,6 +4,12 @@
 name: Mirror repositories to R2
 
 on:
+  # Landing-page changes ship without waiting for the next package release.
+  push:
+    branches: [main]
+    paths:
+      - pkg/mirror/site/**
+      - pkg/mirror/site.go
   workflow_call:
     inputs:
       dry_run:
@@ -77,6 +83,7 @@ jobs:
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           OBS_USERNAME: ${{ secrets.OBS_USERNAME }}
           OBS_PASSWORD: ${{ secrets.OBS_PASSWORD }}
-          MIRROR_DRY_RUN: ${{ inputs.dry_run }}
-          MIRROR_WAIT: ${{ inputs.wait }}
+          # Push events have no inputs; they publish and wait like a release.
+          MIRROR_DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          MIRROR_WAIT: ${{ inputs.wait || '20m' }}
         run: go run ./cmd/repo-mirror

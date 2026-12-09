@@ -1,0 +1,79 @@
+{{/*
+Copyright The OpenTelemetry Authors
+SPDX-License-Identifier: Apache-2.0
+
+Instructions shared by the overview page and the per-repository pages.
+They follow the "Installing" section of the repository README; keep them in
+sync when either changes.
+*/ -}}
+
+{{define "packages" -}}
+<p>The <code>opentelemetry</code> package pulls in every component.
+To instrument a single language, install the injector and that language’s package.
+The language packages only suggest the injector, so without it the agents are installed but nothing loads them automatically.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th scope="col">Package</th><th scope="col">Contents</th></tr></thead>
+<tbody>
+<tr><td><code>opentelemetry</code></td><td>Metapackage that installs every package below</td></tr>
+<tr><td><code>opentelemetry-injector</code></td><td><code>LD_PRELOAD</code> injector that loads the agents into every process automatically</td></tr>
+{{- range .Languages}}
+<tr><td><code>{{.Package}}</code></td><td>{{.Name}} agent</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- end}}
+
+{{define "repository" -}}
+{{if eq .Kind "apt" -}}
+<p>Create the directory for third-party signing keys, if it does not exist yet:</p>
+<pre><code>sudo install -d -m 0755 /etc/apt/keyrings</code></pre>
+<p>Download the repository signing key:</p>
+<pre><code>curl -fsSL {{.URL}}/Release.key | sudo tee /etc/apt/keyrings/opentelemetry.asc &gt; /dev/null</code></pre>
+<p>Add the repository:</p>
+<pre><code>sudo tee /etc/apt/sources.list.d/opentelemetry.sources &gt; /dev/null &lt;&lt;EOF
+Types: deb
+URIs: {{.URL}}/
+Suites: ./
+Signed-By: /etc/apt/keyrings/opentelemetry.asc
+EOF</code></pre>
+<p>Refresh the package index:</p>
+<pre><code>sudo apt update</code></pre>
+{{- else -}}
+<p>Add the repository.
+The file enables package and repository metadata signature checks, and fetches the signing key from the same host.</p>
+<pre><code>sudo curl -fsSL -o /etc/yum.repos.d/opentelemetry.repo {{.URL}}/opentelemetry.repo</code></pre>
+{{- end}}
+{{- end}}
+
+{{define "install" -}}
+<p>Install the full auto-instrumentation suite:</p>
+<pre><code>sudo {{.Manager}} install opentelemetry</code></pre>
+<p>Alternatively, install the injector and a single language:</p>
+{{- range .Languages}}
+<details>
+<summary>{{.Name}}</summary>
+<pre><code>sudo {{$.Manager}} install opentelemetry-injector {{.Package}}</code></pre>
+</details>
+{{- end}}
+{{- if eq .Kind "rpm"}}
+<div class="note warning">
+<span class="note-title">Python on EL 9</span>
+<p>On EL 9 (RHEL 9, AlmaLinux 9, Rocky Linux 9), the default <code>python3</code> package is Python 3.9, which the Python auto-instrumentation does not support: it needs CPython 3.10 to 3.13.
+To instrument Python applications, run them on a newer interpreter from AppStream, such as <code>python3.11</code> or <code>python3.12</code>.
+See <a href="https://github.com/open-telemetry/opentelemetry-packaging/issues/217">issue 217</a>.</p>
+<pre><code>sudo dnf install python3.11</code></pre>
+</div>
+{{- end}}
+{{- end}}
+
+{{define "next-steps" -}}
+<p>Every auto-instrumentation package exports OTLP to <code>localhost</code> by default (<code>localhost:4317</code> for OTLP/gRPC, and <code>localhost:4318</code> for OTLP/HTTP).
+Restart the applications you want to instrument, then point the telemetry at a real destination.</p>
+<ul>
+<li><a href="https://opentelemetry.io/docs/platforms/linux/installation/#install-a-specific-version">Install a specific version</a>: list, install, and hold package versions.</li>
+<li><a href="https://opentelemetry.io/docs/platforms/linux/configuration/">Configure where telemetry goes</a>: send it through a local Collector, or point the SDKs at a destination.</li>
+<li><a href="https://opentelemetry.io/docs/platforms/linux/installation/#verify-the-installation">Verify the installation</a>: restart an application and confirm that it emits telemetry.</li>
+</ul>
+{{- end}}

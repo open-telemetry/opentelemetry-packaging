@@ -1,0 +1,66 @@
+{{/*
+Copyright The OpenTelemetry Authors
+SPDX-License-Identifier: Apache-2.0
+
+The overview page served at the root of the mirror: installation
+instructions for every repository, one tab each.
+*/ -}}
+{{define "title"}}Linux packages{{end}}
+{{define "description"}}Signed APT and RPM repositories for the OpenTelemetry auto-instrumentation packages for Linux.{{end}}
+
+{{define "toc" -}}
+<ul>
+  <li><a href="#supported-distributions">Supported distributions</a></li>
+  <li><a href="#packages">Packages</a></li>
+  <li><a href="#installing">Installing</a></li>
+  <li><a href="#repositories">Repositories</a></li>
+  <li><a href="#next-steps">Next steps</a></li>
+</ul>
+{{- end}}
+
+{{define "content" -}}
+<h1>OpenTelemetry Linux packages</h1>
+<p class="lead">This host serves the signed APT and RPM repositories of the OpenTelemetry auto-instrumentation packages for Linux.
+Install one package, restart your applications, and they export traces, metrics, and logs without code changes.</p>
+<p>The repositories are meant for your package manager rather than your browser, so the directories have no listings.
+Follow the instructions below to add the repository for your distribution.</p>
+
+<h2 id="supported-distributions">Supported distributions</h2>
+<p>The repositories support {{.SupportedReleases}}, on <code>x86_64</code> and <code>aarch64</code>.
+The packages are built and signed on the <a href="https://build.opensuse.org/project/show/home:opentelemetry:stable">Open Build Service</a>.
+Both package managers verify the repository signature, so there is no need to disable signature checks.</p>
+
+<h2 id="packages">Packages</h2>
+{{template "packages" .}}
+
+<h2 id="installing">Installing</h2>
+<p>Choose your distribution.</p>
+<div class="tabs">
+{{- range $i, $repo := .Repos}}
+<input type="radio" name="distribution" id="tab-{{$repo.Name}}"{{if eq $i 0}} checked{{end}}>
+<label for="tab-{{$repo.Name}}">{{$repo.Title}}</label>
+<div class="tab-panel">
+<h3 id="{{$repo.Name}}-repository">Add the repository</h3>
+{{template "repository" $repo}}
+<h3 id="{{$repo.Name}}-installation">Install the packages</h3>
+{{template "install" $repo}}
+<p>These instructions are also at <a href="{{$repo.URL}}/">{{$repo.URL}}/</a>.</p>
+</div>
+{{- end}}
+</div>
+
+<h2 id="repositories">Repositories</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th scope="col">Distribution</th><th scope="col">Repository</th><th scope="col">Signing key</th></tr></thead>
+<tbody>
+{{- range .Repos}}
+<tr><td><a href="{{.URL}}/">{{.Title}}</a></td><td><code>{{.URL}}/</code></td><td><a href="{{.URL}}/{{.KeyPath}}"><code>{{.KeyPath}}</code></a></td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+
+<h2 id="next-steps">Next steps</h2>
+{{template "next-steps" .}}
+{{- end}}
