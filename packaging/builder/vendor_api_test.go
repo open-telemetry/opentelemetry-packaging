@@ -329,3 +329,60 @@ func TestReleaseIsThePackagingRevision(t *testing.T) {
 		})
 	}
 }
+
+// sourceComponent is a component that installs the single file src, so a test
+// can hand both build paths a source of its choosing.
+func sourceComponent(src string) Component {
+	return Component{
+		Name:        "fixture",
+		PackageName: "fixture-autoinstrumentation",
+		Description: "Fixture package",
+		Noarch:      true,
+		ContentsFunc: func(Config) (Contents, func(), error) {
+			return Contents{
+				RegularFile(src, "/usr/lib/opentelemetry/fixture/agent.jar", 0o644),
+			}, func() {}, nil
+		},
+	}
+}
+
+// The nfpm build and the OBS staging must accept the same payloads, so a
+// source nfpm alone would expand, a glob or a directory, fails on both.
+func TestBuildAndStageRejectTheSameSources(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agent-1.0.jar"), []byte("jar"), 0o644))
+
+	for name, src := range map[string]string{
+		"a glob":      filepath.Join(dir, "agent-*.jar"),
+		"a directory": dir,
+	} {
+		t.Run(name, func(t *testing.T) {
+			comp := sourceComponent(src)
+			for _, format := range []string{"deb", "rpm"} {
+				cfg := Config{Version: "1.0.0", Arch: "amd64", OutputDir: t.TempDir()}
+				_, err := Build(cfg, format, comp)
+				assert.Error(t, err, "%s build", format)
+			}
+			root := t.TempDir()
+			err := StageOBS(Config{Version: "1.0.0", Arch: "amd64"}, comp, root, root)
+			assert.Error(t, err, "OBS staging")
+		})
+	}
+}
+
+// A file whose name holds glob metacharacters is a path like any other, on
+// both build paths.
+func TestBuildTakesSourcesLiterally(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "agent-[1].jar")
+	require.NoError(t, os.WriteFile(src, []byte("jar"), 0o644))
+	comp := sourceComponent(src)
+
+	for _, format := range []string{"deb", "rpm"} {
+		cfg := Config{Version: "1.0.0", Arch: "amd64", OutputDir: t.TempDir()}
+		_, err := Build(cfg, format, comp)
+		assert.NoError(t, err, "%s build", format)
+	}
+	root := t.TempDir()
+	assert.NoError(t, StageOBS(Config{Version: "1.0.0", Arch: "amd64"}, comp, root, root))
+}

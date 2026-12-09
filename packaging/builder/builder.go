@@ -183,6 +183,13 @@ func (c Component) Info(cfg Config, format string) (*nfpm.Info, func(), error) {
 	if err != nil {
 		return nil, cleanup, err
 	}
+	// The OBS sources are staged with payload.Expand, which takes every Source
+	// literally. Running it here too makes a payload nfpm would accept but the
+	// OBS staging would not, such as a glob or a directory as a file source,
+	// fail on both paths alike.
+	if _, err := payload.Expand(contents); err != nil {
+		return nil, cleanup, fmt.Errorf("expanding contents for %s: %w", c.Name, err)
+	}
 
 	info := &nfpm.Info{
 		Name:        c.PackageName,
@@ -196,6 +203,8 @@ func (c Component) Info(cfg Config, format string) (*nfpm.Info, func(), error) {
 		Maintainer:  cfg.maintainer(),
 		License:     cfg.license(),
 		Homepage:    cfg.homepage(),
+		// Sources are paths, never patterns, as payload.Expand reads them.
+		DisableGlobbing: true,
 		Overridables: nfpm.Overridables{
 			Contents:   nfpmContents(contents),
 			Provides:   c.Relations.Provides,
