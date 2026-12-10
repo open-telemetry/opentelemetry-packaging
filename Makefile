@@ -441,8 +441,13 @@ local-rpm-vendor-repo:
 # t.Cleanup for container teardown, so disabling it is safe.
 export TESTCONTAINERS_RYUK_DISABLED = true
 
+# Writes the OBS sources, then builds them with debbuild and rpmbuild and runs
+# the metadata tests over both. The rebuilds run in the recipe so that make -j
+# cannot start them before the sources they build exist.
 .PHONY: integration-test-metadata
-integration-test-metadata: integration-test-deb-rebuild integration-test-obs-rpm-rebuild
+integration-test-metadata: obs-sources
+	$(MAKE) --no-print-directory integration-test-deb-rebuild
+	$(MAKE) --no-print-directory integration-test-obs-rpm-rebuild
 
 .PHONY: integration-test-images
 integration-test-images:
