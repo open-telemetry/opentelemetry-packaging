@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from math import inf
+from math import inf, nan
 from threading import Thread
 from unittest.mock import Mock, patch
 
@@ -106,13 +106,14 @@ class _OkHandler(BaseHTTPRequestHandler):
         pass
 
 
-def test_post_with_infinite_timeout_sends_the_request():
+@pytest.mark.parametrize("timeout_sec", [inf, 1e10, nan])
+def test_post_with_unrepresentable_timeout_sends_the_request(timeout_sec):
     server = HTTPServer(("127.0.0.1", 0), _OkHandler)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
         url = "http://127.0.0.1:{}/v1/traces".format(server.server_address[1])
-        assert _post(url, b"data", {}, inf, None) == (200, "OK")
+        assert _post(url, b"data", {}, timeout_sec, None) == (200, "OK")
     finally:
         server.shutdown()
         server.server_close()
