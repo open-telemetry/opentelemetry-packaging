@@ -9,7 +9,7 @@ from logging import getLogger
 from os import environ
 from random import uniform
 from threading import Event
-from time import time
+from time import monotonic, time
 from urllib.error import URLError
 from urllib.parse import urlparse
 from zlib import compress
@@ -158,6 +158,7 @@ class OTLPSpanExporter(SpanExporter):
             data = compress(serialized_data)
         if timeout_sec is None:
             timeout_sec = self._timeout
+        deadline_sec = monotonic() + timeout_sec
         try:
             return _post(
                 self._endpoint,
@@ -167,11 +168,14 @@ class OTLPSpanExporter(SpanExporter):
                 self._ssl_context,
             )
         except URLError:
+            remaining_sec = deadline_sec - monotonic()
+            if remaining_sec <= 0:
+                raise
             return _post(
                 self._endpoint,
                 data,
                 self._request_headers,
-                timeout_sec,
+                remaining_sec,
                 self._ssl_context,
             )
 
