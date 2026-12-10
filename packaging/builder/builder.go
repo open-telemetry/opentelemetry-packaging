@@ -43,8 +43,11 @@ type Config struct {
 	// fields. Each falls back to the OpenTelemetry default when empty, so a
 	// vendor building its own components (see the vendor package recipe in
 	// docs/design/packages-meta-architecture.md) can brand them without
-	// reimplementing the packaging rules. There is no Vendor field: the build
-	// service that builds the spec sets the RPM Vendor tag itself.
+	// reimplementing the packaging rules. There is no Vendor field: the spec
+	// writes no Vendor tag, so that it does not override the one OBS stamps on
+	// every RPM it builds. RPMs built with plain rpmbuild, as the local and CI
+	// builds are, have no Vendor at all; a vendor that wants one sets it in
+	// the project configuration of the build service it uses.
 	Maintainer string
 	License    string
 	Homepage   string
