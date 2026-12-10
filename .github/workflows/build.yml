@@ -215,4 +215,7 @@ jobs:
       - name: Run packaging integration tests for ${{ matrix.SYS_PACKAGE }}/${{ matrix.lang }}/${{ matrix.arch }} on Ubuntu ${{ matrix.ubuntu }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          # The packages were downloaded, so their age says nothing about
+          # whether they match the checkout; the rebuild jobs built them from it.
+          PREBUILT_PACKAGES: "1"
         run: make integration-test-${{ matrix.SYS_PACKAGE }}-${{ matrix.lang }} ARCH=${{ matrix.arch }}

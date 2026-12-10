@@ -380,13 +380,44 @@ deb-test-packages: deb-packages deb-next-package deb-vendor-package
 .PHONY: rpm-test-packages
 rpm-test-packages: rpm-packages rpm-next-package rpm-vendor-package
 
+# The architecture name each format gives $(ARCH) in package file names.
+RPM_ARCH = $(if $(filter arm64,$(ARCH)),aarch64,x86_64)
+
+# The files the packages are built from, outside the tests. The mock vendor
+# package's generator lives with its tests but is an input all the same.
+PACKAGE_INPUTS := packaging/builder packaging/payload packaging/common \
+	packaging/tests/vendor/mkvendor cmd/build-spec cmd/otel-config-check
+
+# Set to 1 to install packages that are older than their inputs. CI sets it: a
+# job that downloads its packages has nothing to compare their age against.
+PREBUILT_PACKAGES ?=
+
 # Fails unless directory $(1) holds a .$(2) package, naming the target $(3)
 # that builds it. The local repositories copy packages; they do not build them,
 # so that a CI job that downloaded them does not rebuild everything.
+#
+# Because nothing rebuilds them, it also fails when a package was built for an
+# architecture other than $(ARCH), and, unless PREBUILT_PACKAGES is set, when a
+# package input changed after the oldest package was built: the tests would
+# otherwise install stale packages and pass or fail with no hint why.
 define require-packages
 	@if [ -z "$$(ls $(1)/*.$(2) 2>/dev/null)" ]; then \
 		echo "error: no $(2) package found in $(1). Run \`make $(3)\` first."; \
 		exit 1; \
+	fi
+	@for package in $(1)/*.$(2); do \
+		case "$$package" in \
+			*_$(ARCH).deb|*_all.deb|*.$(RPM_ARCH).rpm|*.noarch.rpm) ;; \
+			*) echo "error: $$package was not built for $(ARCH). Run \`make $(3) ARCH=$(ARCH)\` first."; exit 1 ;; \
+		esac; \
+	done
+	@if [ -z "$(PREBUILT_PACKAGES)" ]; then \
+		oldest="$$(ls -tr $(1)/*.$(2) | head -n 1)"; \
+		changed="$$(find $(PACKAGE_INPUTS) -type f -newer "$$oldest" | head -n 1)"; \
+		if [ -n "$$changed" ]; then \
+			echo "error: $$changed changed after the packages in $(1) were built. Run \`make $(3)\` first, or set PREBUILT_PACKAGES=1 to install them anyway."; \
+			exit 1; \
+		fi; \
 	fi
 endef
 

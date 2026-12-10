@@ -410,6 +410,8 @@ make integration-tests
 
 A test target whose packages are missing stops and names the target that builds them.
 It does not build them itself, so that CI, which downloads the packages from the rebuild jobs, does not build them again.
+It also stops when the packages were built for an architecture other than `ARCH`, or when a file they are built from changed after they were built.
+Set `PREBUILT_PACKAGES=1` to install them anyway; CI sets it, because the age of a downloaded package says nothing about what it was built from.
 
 Run a specific format and language combination:
 
