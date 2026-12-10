@@ -136,8 +136,8 @@ otel-config-check-all:
 
 # Writes $(OBS_SOURCES_DIR)/<package>/ with the spec and source archive
 # of every component; obs-sources-<component> writes one. Each package takes the
-# version of the upstream agent it ships, not $(VERSION): on OBS every package
-# is versioned and released on its own.
+# version of the upstream agent it ships: on OBS every package is versioned and
+# released on its own.
 .PHONY: obs-sources
 obs-sources: otel-config-check-all
 	go run ./cmd/build-spec/obs -output $(OBS_SOURCES_DIR)
