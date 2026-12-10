@@ -3,6 +3,7 @@
 
 # pylint: disable=protected-access
 
+import math
 import unittest
 from unittest.mock import patch
 from urllib.error import URLError
@@ -87,6 +88,34 @@ class TestOTLPSpanExporter(unittest.TestCase):
         }):
             exporter = OTLPSpanExporter()
         self.assertEqual(exporter._timeout, 5.0)
+        exporter.shutdown()
+
+    def test_infinite_timeout_is_kept(self):
+        with patch.dict("os.environ", {"OTEL_EXPORTER_OTLP_TRACES_TIMEOUT": "inf"}):
+            exporter = OTLPSpanExporter()
+        self.assertEqual(exporter._timeout, math.inf)
+        exporter.shutdown()
+
+    def test_largest_supported_timeout_is_kept(self):
+        exporter = OTLPSpanExporter(timeout=2147483)
+        self.assertEqual(exporter._timeout, 2147483)
+        exporter.shutdown()
+
+    def test_timeout_above_socket_limit_means_no_timeout(self):
+        for timeout in (2147484, 1e10):
+            with self.subTest(timeout=timeout):
+                with self.assertLogs(level="WARNING") as cm:
+                    exporter = OTLPSpanExporter(timeout=timeout)
+                self.assertEqual(exporter._timeout, math.inf)
+                self.assertIn("treating it as no timeout", cm.output[0])
+                exporter.shutdown()
+
+    def test_nan_timeout_uses_default(self):
+        with patch.dict("os.environ", {"OTEL_EXPORTER_OTLP_TRACES_TIMEOUT": "nan"}):
+            with self.assertLogs(level="WARNING") as cm:
+                exporter = OTLPSpanExporter()
+        self.assertEqual(exporter._timeout, DEFAULT_TIMEOUT)
+        self.assertIn("Invalid export timeout", cm.output[0])
         exporter.shutdown()
 
     def test_timeout_arg_overrides_env(self):
