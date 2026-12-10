@@ -185,7 +185,8 @@ make check-reproducible-obs-sources-python
 
 Some properties of the DEBs are worth knowing:
 
-- The DEB version is the upstream version with a semver pre-release after a tilde (`1.0.0~rc.1` for `1.0.0-rc.1`), followed by a revision that OBS sets from its own commit and build counters (`-2.1`). A packaging-only change keeps the version and gets a higher revision, so it still upgrades.
+- The DEB version is the upstream version with a semver pre-release after a tilde (`1.0.0~rc.1` for `1.0.0-rc.1`), followed by a revision that OBS sets from its own commit and build counters (`-2.1`).
+  A packaging-only change keeps the version and gets a higher revision, so it still upgrades.
 - The spec sets `AutoReq: no` for debbuild, so the dependencies are exactly those in `components.go`.
 - The file lists declare no `%attr`: debbuild would turn each one into a `chown` and `chmod` in the `postinst`. The modes come from the source archive instead, and the spec sets umask 022 for the directories and man pages debbuild creates itself.
 - debbuild writes no `md5sums` control file. dpkg generates the equivalent at unpack time, so `dpkg --verify` and `debsums` work on an installed package either way; what remains is the advisory lintian `no-md5sums-control-file` tag.

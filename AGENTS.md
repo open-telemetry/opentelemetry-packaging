@@ -60,7 +60,9 @@ make clean                     # Remove build/
 
 ## Coding conventions
 
-- Packages are built only from the generated spec, by debbuild and rpmbuild. The payload is staged in Go into the source archive; the spec only copies it into place. Do not add another way to build packages.
+- Packages are built only from the generated spec, by debbuild and rpmbuild.
+  The payload is staged in Go into the source archive; the spec only copies it into place.
+  Do not add another way to build packages.
 - Lifecycle scripts (`packaging/common/scripts/`) must use only POSIX shell builtins — no `grep`, `sed`, or other external commands.
 - Metadata tests use `pault.ag/go/debian` and `cavaliergopher/rpm` to parse packages natively. Do not shell out to `dpkg-deb` or `rpm` CLI tools in tests.
 - Man pages use section 8 (system administration).
