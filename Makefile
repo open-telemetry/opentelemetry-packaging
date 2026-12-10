@@ -327,6 +327,7 @@ local-repos: local-apt-repo local-rpm-repo
 .PHONY: next-packaging-dir
 next-packaging-dir:
 	@rm -rf build/packaging-next
+	@mkdir -p build
 	@cp -R packaging build/packaging-next
 	@printf '\n# Added by the next-version test build\n$(NEXT_CONFIG_MARKER)\n' \
 		>> build/packaging-next/common/injector/default_env.conf
