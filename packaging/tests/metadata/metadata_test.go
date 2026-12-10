@@ -248,14 +248,14 @@ func hasRpmPackages(t *testing.T) bool {
 func skipIfNoDebPackages(t *testing.T) {
 	t.Helper()
 	if !hasDebPackages(t) {
-		t.Skipf("no .deb packages found in %s — run 'make deb-packages' first, or set PACKAGES_DIR", packagesDir(t))
+		t.Skipf("no .deb packages found in %s — run 'make integration-test-deb-rebuild', or point PACKAGES_DIR at a directory of .deb packages", packagesDir(t))
 	}
 }
 
 func skipIfNoRpmPackages(t *testing.T) {
 	t.Helper()
 	if !hasRpmPackages(t) {
-		t.Skipf("no .rpm packages found in %s — run 'make rpm-packages' first, or set PACKAGES_DIR", packagesDir(t))
+		t.Skipf("no .rpm packages found in %s — run 'make integration-test-obs-rpm-rebuild', or point PACKAGES_DIR at a directory of .rpm packages", packagesDir(t))
 	}
 }
 
