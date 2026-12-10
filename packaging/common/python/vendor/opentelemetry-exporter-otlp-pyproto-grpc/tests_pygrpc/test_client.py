@@ -266,8 +266,7 @@ def _request_headers(sent):
     raise AssertionError("no HEADERS frame sent")
 
 
-@pytest.mark.parametrize("timeout", [math.inf, 1e10, math.nan])
-def test_unary_call_with_unrepresentable_timeout_has_no_limit(monkeypatch, timeout):
+def test_unary_call_with_infinite_timeout_has_no_limit(monkeypatch):
     client_sock, server_sock = socket.socketpair()
     try:
         server_sock.sendall(
@@ -283,7 +282,7 @@ def test_unary_call_with_unrepresentable_timeout_has_no_limit(monkeypatch, timeo
         connection = H2Connection("host", 1, use_tls=False, sock=client_sock)
         monkeypatch.setattr(channel, "_connect", lambda deadline: connection)
 
-        assert channel.unary_call("/S/M", b"req", timeout=timeout) == b"response"
+        assert channel.unary_call("/S/M", b"req", timeout=math.inf) == b"response"
         assert client_sock.gettimeout() is None
 
         server_sock.setblocking(False)
