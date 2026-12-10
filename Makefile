@@ -385,10 +385,11 @@ rpm-test-packages: rpm-packages rpm-next-package rpm-vendor-package
 # The architecture name each format gives $(ARCH) in package file names.
 RPM_ARCH = $(if $(filter arm64,$(ARCH)),aarch64,x86_64)
 
-# The files the packages are built from, outside the tests. The mock vendor
-# package's generator lives with its tests but is an input all the same.
+# The files the packages are built from: changes.PackageInputs, the spec
+# generator, the rebuild scripts, and the mock vendor package's generator.
 PACKAGE_INPUTS := packaging/builder packaging/payload packaging/common \
-	packaging/tests/vendor/mkvendor cmd/build-spec cmd/otel-config-check
+	packaging/repo packaging/tests/vendor/mkvendor cmd/build-spec cmd/otel-config-check \
+	Makefile go.mod go.sum .go-version NOTICE
 
 # Set to 1 to install packages that are older than their inputs. CI sets it: a
 # job that downloads its packages has nothing to compare their age against.
