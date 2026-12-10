@@ -66,19 +66,18 @@ jobs:
   # path is asserted against the text of the generated spec, which passes just
   # as well when the spec is wrong in a way debbuild agrees with.
   #
-  # Debian and Ubuntu both, because the DEB packages are published for both and
-  # their dpkg differs in the compression it defaults to.
-  #
-  # The debian:12 legs also build the next-version injector and the mock vendor
-  # package, and hand all of it to the integration tests, which install the
-  # packages this job built rather than building their own.
+  # This job builds on debian:12, and also builds the next-version injector and
+  # the mock vendor package, and hands all of it to the integration tests, which
+  # install the packages this job built rather than building their own.
+  # deb-source-rebuild-compat repeats the build on Ubuntu, whose dpkg differs in
+  # the compression it defaults to; it is a job of its own so that the
+  # integration tests do not wait on it, or get skipped when it fails.
   deb-source-rebuild:
     strategy:
       fail-fast: false
       matrix:
         image:
           - debian@sha256:268fb24c39bca92d326dd83ea3abebe4a3f7751c804ffef23bb6d857dd343ff8 # debian:12
-          - ubuntu@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8 # ubuntu:24.04
         arch: [ "amd64", "arm64" ]
     runs-on: ${{ matrix.arch == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     steps:
@@ -104,13 +103,11 @@ jobs:
         run: make integration-test-deb-rebuild ARCH=${{ matrix.arch }} DEB_REBUILD_IMAGE=${{ matrix.image }}
 
       - name: Build the next-version injector and the mock vendor package
-        if: startsWith(matrix.image, 'debian@')
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: make deb-next-package deb-vendor-package ARCH=${{ matrix.arch }} DEB_REBUILD_IMAGE=${{ matrix.image }}
 
       - name: Upload the packages for the integration tests
-        if: startsWith(matrix.image, 'debian@')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deb-packages-${{ matrix.arch }}
@@ -121,6 +118,32 @@ jobs:
             build/deb-rebuild-next/*.deb
             build/deb-rebuild-vendor/*.deb
           if-no-files-found: error
+
+  # The DEB specs built and checked on Ubuntu, as deb-source-rebuild does on
+  # Debian, without the packages for the integration tests.
+  deb-source-rebuild-compat:
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - ubuntu@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8 # ubuntu:24.04
+        arch: [ "amd64", "arm64" ]
+    runs-on: ${{ matrix.arch == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    steps:
+      - name: Check out the codebase.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Write the DEB sources
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_DATE_EPOCH: "1700000000"
+        run: make obs-sources
+
+      - name: Build the specs with debbuild and check the metadata
+        run: make integration-test-deb-rebuild ARCH=${{ matrix.arch }} DEB_REBUILD_IMAGE=${{ matrix.image }}
 
   # Writes the Python DEB sources twice with the same SOURCE_DATE_EPOCH and
   # fails unless the two are byte-identical. OBS commits and releases a package
@@ -144,16 +167,15 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: make check-reproducible-obs-sources-python
 
-  # The same generated specs, built with rpmbuild the way OBS builds the Fedora and EL repositories, then checked by the RPM metadata tests.
-  # The Fedora legs also build the next-version injector and the mock vendor package and upload everything for the integration tests, as deb-source-rebuild does.
+  # The same generated specs, built with rpmbuild the way OBS builds the Fedora repositories, then checked by the RPM metadata tests.
+  # It also builds the next-version injector and the mock vendor package and uploads everything for the integration tests, as deb-source-rebuild does.
+  # rpm-source-rebuild-compat repeats the build on AlmaLinux 9, in a job of its own for the same reason as deb-source-rebuild-compat.
   rpm-source-rebuild:
     strategy:
       fail-fast: false
       matrix:
-        # Fedora, and the oldest rpm the specs have to parse under.
         image:
           - registry.fedoraproject.org/fedora@sha256:98b558564d3510363f0f706a44b1ee9de461b030373d741c5729ae3f24d8cb26 # fedora:44
-          - docker.io/almalinux/9-base@sha256:2edb3541b7909af131c4ca8ae2c8cb985b20c80364e1f1230de88fb1131a0228 # almalinux/9-base
         arch: [ "amd64", "arm64" ]
     runs-on: ${{ matrix.arch == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     steps:
@@ -173,13 +195,11 @@ jobs:
         run: make integration-test-obs-rpm-rebuild ARCH=${{ matrix.arch }} RPM_REBUILD_IMAGE=${{ matrix.image }}
 
       - name: Build the next-version injector and the mock vendor package
-        if: startsWith(matrix.image, 'registry.fedoraproject.org/fedora@')
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: make rpm-next-package rpm-vendor-package ARCH=${{ matrix.arch }} RPM_REBUILD_IMAGE=${{ matrix.image }}
 
       - name: Upload the packages for the integration tests
-        if: startsWith(matrix.image, 'registry.fedoraproject.org/fedora@')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rpm-packages-${{ matrix.arch }}
@@ -188,6 +208,32 @@ jobs:
             build/rpm-rebuild-next/*.rpm
             build/rpm-rebuild-vendor/*.rpm
           if-no-files-found: error
+
+  # The RPM specs built and checked under the oldest rpm they have to parse
+  # under (4.16, EL 9), without the packages for the integration tests.
+  rpm-source-rebuild-compat:
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - docker.io/almalinux/9-base@sha256:2edb3541b7909af131c4ca8ae2c8cb985b20c80364e1f1230de88fb1131a0228 # almalinux/9-base
+        arch: [ "amd64", "arm64" ]
+    runs-on: ${{ matrix.arch == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    steps:
+      - name: Check out the codebase.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Write the sources
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_DATE_EPOCH: "1700000000"
+        run: make obs-sources
+
+      - name: Build the specs with rpmbuild and check the metadata
+        run: make integration-test-obs-rpm-rebuild ARCH=${{ matrix.arch }} RPM_REBUILD_IMAGE=${{ matrix.image }}
 
   integration-tests:
     needs: [ deb-source-rebuild, rpm-source-rebuild ]
