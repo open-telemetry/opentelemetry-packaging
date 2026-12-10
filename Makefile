@@ -17,7 +17,9 @@ SHELL = /bin/bash
 # Variables
 # ============================================================================
 
-# Target CPU architecture (amd64 or arm64).
+# Target CPU architecture (amd64 or arm64). The packages are built in a
+# container for this platform, so an architecture other than the host's needs
+# QEMU registered with binfmt_misc (see CONTRIBUTING.md).
 ARCH ?= amd64
 
 # Export ARCH so the integration tests (go test) build and run their containers

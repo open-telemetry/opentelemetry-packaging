@@ -9,6 +9,7 @@
 - **Python 3 with pip** (needed to fetch the Python auto-instrumentation packages; invoked as `python3 -m pip`)
 - **[uv](https://docs.astral.sh/uv/)** (needed by the Python test targets, which build their virtualenvs with it; `make python-unit-tests` and `make pyproto-unit-tests` stop with an installation hint if it is missing)
 - **A container engine** (Podman or Docker, needed to build packages, which debbuild and rpmbuild do in containers, and for package images, local repository generation, and integration tests).
+- **CPU emulation for other architectures** (only to build for an `ARCH` other than the host's: the rebuild containers run on the target platform, so the engine needs QEMU registered with binfmt_misc; see "Building packages").
 
 No Ruby, FPM, or special Docker images are required to build packages: the rebuild containers use stock Debian, Ubuntu, Fedora, and AlmaLinux images.
 
@@ -288,6 +289,14 @@ Specify the architecture:
 
 ```sh
 make packages ARCH=arm64
+```
+
+debbuild and rpmbuild run in a container for the target platform, so building for an architecture other than the host's runs that container under emulation.
+Docker Desktop, Colima, and Podman machines register QEMU for this out of the box.
+On a Linux host, register it once, for example with the `tonistiigi/binfmt` image; without it the build fails with `exec format error`:
+
+```sh
+docker run --privileged --rm tonistiigi/binfmt --install all
 ```
 
 Each package takes the version of the upstream agent it ships, from its version pin (see "Upstream version pins").
