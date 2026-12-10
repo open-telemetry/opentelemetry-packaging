@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import ssl
-from math import inf
 from os import environ
+from threading import TIMEOUT_MAX
 from typing import Literal
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -70,10 +70,12 @@ def _post(
     ssl_context: ssl.SSLContext,
 ) -> tuple[int, str]:
     request = Request(url, data=data, headers=headers, method="POST")
+    if timeout_sec is not None and not timeout_sec < TIMEOUT_MAX:
+        timeout_sec = None
     try:
         with urlopen(
             request,
-            timeout=None if timeout_sec == inf else timeout_sec,
+            timeout=timeout_sec,
             context=ssl_context,
         ) as response:
             return response.status, response.reason
