@@ -26,6 +26,7 @@ from opentelemetry.exporter.otlp._proto.grpc._pygrpc.api import (
 from opentelemetry.exporter.otlp._proto.common._exporter_metrics import (
     create_exporter_metrics,
 )
+from opentelemetry.exporter.otlp._proto.common._timeout import resolve_timeout
 from opentelemetry.exporter.otlp._proto.grpc import (
     _OTLP_GRPC_CHANNEL_OPTIONS,
 )
@@ -86,6 +87,8 @@ _RETRYABLE_ERROR_CODES = frozenset([
     StatusCode.DATA_LOSS,
 ])
 _MAX_RETRYS = 6
+# Export timeout, in seconds, when neither the constructor nor the environment sets one.
+_DEFAULT_TIMEOUT = 10
 logger = getLogger(__name__)
 logger.addFilter(DuplicateFilter())
 
@@ -264,7 +267,9 @@ class OTLPExporterMixin(ABC, Generic[SDKDataT, ExportServiceRequestT, ExportResu
         else:
             self._channel_options = tuple(_OTLP_GRPC_CHANNEL_OPTIONS)
 
-        self._timeout = timeout or float(environ.get(OTEL_EXPORTER_OTLP_TIMEOUT, 10))
+        self._timeout = resolve_timeout(
+            timeout, (OTEL_EXPORTER_OTLP_TIMEOUT,), _DEFAULT_TIMEOUT
+        )
         self._collector_kwargs = None
 
         self._compression = (

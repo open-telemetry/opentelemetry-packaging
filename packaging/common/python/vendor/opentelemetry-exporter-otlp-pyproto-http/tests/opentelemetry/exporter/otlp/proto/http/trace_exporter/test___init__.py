@@ -4,6 +4,7 @@
 # pylint: disable=protected-access
 
 import unittest
+from itertools import chain, repeat
 from unittest.mock import patch
 from urllib.error import URLError
 
@@ -17,8 +18,12 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
 )
 from opentelemetry.sdk.trace.export import SpanExportResult
 
+from .._timeout_cases import assert_timeout_resolution
+
 _UNIFORM = "opentelemetry.exporter.otlp.proto.http.trace_exporter.uniform"
 _ENCODE = "opentelemetry.exporter.otlp.proto.http.trace_exporter.encode_spans"
+_URLOPEN = "opentelemetry.exporter.otlp.proto.http._common.urlopen"
+_MONOTONIC = "opentelemetry.exporter.otlp.proto.http.trace_exporter.monotonic"
 
 
 def _ok():
@@ -94,6 +99,11 @@ class TestOTLPSpanExporter(unittest.TestCase):
             exporter = OTLPSpanExporter(timeout=3)
         self.assertEqual(exporter._timeout, 3)
         exporter.shutdown()
+
+    def test_timeout_resolution(self):
+        assert_timeout_resolution(
+            self, OTLPSpanExporter, "OTEL_EXPORTER_OTLP_TRACES_TIMEOUT"
+        )
 
     def test_compression_env_var_gzip(self):
         with patch.dict("os.environ", {"OTEL_EXPORTER_OTLP_COMPRESSION": "gzip"}):
@@ -220,6 +230,19 @@ class TestOTLPSpanExporter(unittest.TestCase):
             with patch(_UNIFORM, return_value=100.0):
                 result = exporter.export([])
         self.assertEqual(result, SpanExportResult.FAILURE)
+        exporter.shutdown()
+
+    def test_expired_deadline_fails_export_without_raising(self):
+        # The deadline has passed by the first attempt (a late wake-up, say):
+        # the non-positive timeout must not reach urlopen, which raises
+        # ValueError for it; the export ends as a timeout instead.
+        exporter = OTLPSpanExporter(timeout=1)
+        clock = chain([0.0], repeat(100.0))
+        with patch(_MONOTONIC, side_effect=lambda: next(clock)):
+            with patch(_URLOPEN) as urlopen:
+                result = exporter.export([])
+        self.assertEqual(result, SpanExportResult.FAILURE)
+        urlopen.assert_not_called()
         exporter.shutdown()
 
     # ── shutdown ──────────────────────────────────────────────────────────────

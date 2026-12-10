@@ -5,7 +5,7 @@ import ssl
 from math import inf
 from os import environ
 from typing import Literal
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from opentelemetry.sdk.environment_variables import (
@@ -69,6 +69,13 @@ def _post(
     timeout_sec: float,
     ssl_context: ssl.SSLContext,
 ) -> tuple[int, str]:
+    if timeout_sec <= 0:
+        # urlopen rejects a non-positive timeout with ValueError, which the
+        # exporters do not catch. The deadline has already passed, so report
+        # it as a timeout that the retry loop ends the export on.
+        raise URLError(
+            TimeoutError(f"Export deadline exceeded (timeout {timeout_sec}s)")
+        )
     request = Request(url, data=data, headers=headers, method="POST")
     try:
         with urlopen(

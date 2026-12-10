@@ -4,6 +4,7 @@
 # pylint: disable=protected-access
 
 import unittest
+from itertools import chain, repeat
 from unittest.mock import patch
 
 from opentelemetry.exporter.otlp.proto.common._internal.metrics_encoder import (
@@ -31,7 +32,11 @@ from opentelemetry.sdk.metrics.export import Metric, Sum as SDKSum
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.util.instrumentation import InstrumentationScope
 
+from .._timeout_cases import assert_timeout_resolution
+
 _UNIFORM = "opentelemetry.exporter.otlp.proto.http.metric_exporter.uniform"
+_URLOPEN = "opentelemetry.exporter.otlp.proto.http._common.urlopen"
+_MONOTONIC = "opentelemetry.exporter.otlp.proto.http.metric_exporter.monotonic"
 
 
 def _ok():
@@ -142,6 +147,11 @@ class TestOTLPMetricExporter(unittest.TestCase):
         self.assertEqual(exporter._timeout, 5.0)
         exporter.shutdown()
 
+    def test_timeout_resolution(self):
+        assert_timeout_resolution(
+            self, OTLPMetricExporter, "OTEL_EXPORTER_OTLP_METRICS_TIMEOUT"
+        )
+
     def test_compression_env_var_gzip(self):
         with patch.dict("os.environ", {"OTEL_EXPORTER_OTLP_COMPRESSION": "gzip"}):
             exporter = OTLPMetricExporter()
@@ -232,6 +242,19 @@ class TestOTLPMetricExporter(unittest.TestCase):
                 with patch.object(exporter._shutdown_in_progress, "wait", return_value=False):
                     result = exporter.export(_empty_metrics_data())
         self.assertEqual(result, MetricExportResult.FAILURE)
+        exporter.shutdown()
+
+    def test_expired_deadline_fails_export_without_raising(self):
+        # The deadline has passed by the first attempt (a late wake-up, say):
+        # the non-positive timeout must not reach urlopen, which raises
+        # ValueError for it; the export ends as a timeout instead.
+        exporter = OTLPMetricExporter(timeout=1)
+        clock = chain([0.0], repeat(100.0))
+        with patch(_MONOTONIC, side_effect=lambda: next(clock)):
+            with patch(_URLOPEN) as urlopen:
+                result = exporter.export(_empty_metrics_data())
+        self.assertEqual(result, MetricExportResult.FAILURE)
+        urlopen.assert_not_called()
         exporter.shutdown()
 
     def test_shutdown_interrupts_retry(self):

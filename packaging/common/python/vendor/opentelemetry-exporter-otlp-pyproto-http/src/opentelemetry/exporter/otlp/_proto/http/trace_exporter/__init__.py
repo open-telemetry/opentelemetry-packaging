@@ -9,7 +9,7 @@ from logging import getLogger
 from os import environ
 from random import uniform
 from threading import Event
-from time import time
+from time import monotonic
 from urllib.error import URLError
 from urllib.parse import urlparse
 from zlib import compress
@@ -20,6 +20,7 @@ from opentelemetry.exporter.otlp._proto.common._exporter_metrics import (
 from opentelemetry.exporter.otlp._proto.common._internal.trace_encoder import (
     encode_spans,
 )
+from opentelemetry.exporter.otlp._proto.common._timeout import resolve_timeout
 from opentelemetry.exporter.otlp._proto.http import (
     _OTLP_HTTP_HEADERS,
     Compression,
@@ -121,11 +122,10 @@ class OTLPSpanExporter(SpanExporter):
             environ.get(OTEL_EXPORTER_OTLP_HEADERS, ""),
         )
         self._headers = headers or parse_env_headers(headers_string, liberal=True)
-        self._timeout = timeout or float(
-            environ.get(
-                OTEL_EXPORTER_OTLP_TRACES_TIMEOUT,
-                environ.get(OTEL_EXPORTER_OTLP_TIMEOUT, DEFAULT_TIMEOUT),
-            )
+        self._timeout = resolve_timeout(
+            timeout,
+            (OTEL_EXPORTER_OTLP_TRACES_TIMEOUT, OTEL_EXPORTER_OTLP_TIMEOUT),
+            DEFAULT_TIMEOUT,
         )
         self._compression = compression or _compression_from_env()
         self._request_headers = {**_OTLP_HTTP_HEADERS, **self._headers}
@@ -194,13 +194,13 @@ class OTLPSpanExporter(SpanExporter):
                     f"{self._max_request_size} bytes."
                 )
                 return SpanExportResult.FAILURE
-            deadline_sec = time() + self._timeout
+            deadline_sec = monotonic() + self._timeout
             for retry_num in range(_MAX_RETRYS):
                 backoff_seconds = 2**retry_num * uniform(0.8, 1.2)
                 export_error: Exception | None = None
                 try:
                     status_code, reason = self._export(
-                        serialized_data, deadline_sec - time()
+                        serialized_data, deadline_sec - monotonic()
                     )
                     if status_code < 400:
                         return SpanExportResult.SUCCESS
@@ -228,7 +228,7 @@ class OTLPSpanExporter(SpanExporter):
 
                 if (
                     retry_num + 1 == _MAX_RETRYS
-                    or backoff_seconds > (deadline_sec - time())
+                    or backoff_seconds > (deadline_sec - monotonic())
                     or self._shutdown
                 ):
                     _logger.error(

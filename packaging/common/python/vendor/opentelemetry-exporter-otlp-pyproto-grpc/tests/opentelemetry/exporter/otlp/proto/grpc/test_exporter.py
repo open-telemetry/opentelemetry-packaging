@@ -22,6 +22,8 @@ from opentelemetry._proto.collector.trace.v1.trace_service_pb2_grpc import Trace
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 
+from ._timeout_cases import assert_timeout_resolution
+
 _INSECURE_CH = "opentelemetry.exporter.otlp.proto.grpc.exporter.insecure_channel"
 _SECURE_CH = "opentelemetry.exporter.otlp.proto.grpc.exporter.secure_channel"
 _SSL_CREDS = "opentelemetry.exporter.otlp.proto.grpc.exporter.ssl_channel_credentials"
@@ -47,6 +49,27 @@ def _make_exporter(**kwargs):
         mock_ch.return_value = mock_channel
         exporter = OTLPSpanExporter(insecure=True, **kwargs)
     return exporter, mock_channel
+
+
+class _BareExporter(OTLPExporterMixin):
+    """The base exporter with no signal-specific configuration."""
+
+    def _translate_data(self, data):
+        return ExportTraceServiceRequest()
+
+    def _count_data(self, data):
+        return 0
+
+    @property
+    def _exporting(self):
+        return "test"
+
+
+def _make_bare_exporter(**kwargs):
+    with patch(_INSECURE_CH):
+        return _BareExporter(
+            stub=TraceServiceStub, result=SpanExportResult, insecure=True, **kwargs
+        )
 
 
 class TestOTLPExporterMixinChannel(unittest.TestCase):
@@ -152,6 +175,11 @@ class TestOTLPExporterMixinTimeout(unittest.TestCase):
         self.assertEqual(exporter._timeout, 25.0)
         exporter.shutdown()
 
+
+    def test_timeout_resolution(self):
+        # The base exporter reads only the generic variable; the signal
+        # exporters resolve their own variable before calling it.
+        assert_timeout_resolution(self, _make_bare_exporter)
 
 class TestOTLPExporterMixinRetryableCodes(unittest.TestCase):
 
