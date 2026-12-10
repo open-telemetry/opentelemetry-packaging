@@ -3,8 +3,10 @@
 
 # pylint: disable=protected-access
 
+import socket
 import unittest
 from itertools import chain, repeat
+from time import sleep
 from unittest.mock import patch
 from urllib.error import URLError
 
@@ -243,6 +245,25 @@ class TestOTLPSpanExporter(unittest.TestCase):
                 result = exporter.export([])
         self.assertEqual(result, SpanExportResult.FAILURE)
         urlopen.assert_not_called()
+        exporter.shutdown()
+
+    def test_wait_past_deadline_fails_without_raising(self):
+        with socket.socket() as refusing:
+            refusing.bind(("127.0.0.1", 0))
+            exporter = OTLPSpanExporter(
+                endpoint="http://127.0.0.1:{}/v1/traces".format(
+                    refusing.getsockname()[1]
+                ),
+                timeout=0.05,
+            )
+            with patch(_UNIFORM, return_value=0.0001):
+                with patch.object(
+                    exporter._shutdown_in_progress,
+                    "wait",
+                    side_effect=lambda seconds: sleep(0.1),
+                ):
+                    result = exporter.export([])
+        self.assertEqual(result, SpanExportResult.FAILURE)
         exporter.shutdown()
 
     # ── shutdown ──────────────────────────────────────────────────────────────
