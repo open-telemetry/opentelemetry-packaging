@@ -1,6 +1,9 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from math import inf
+from threading import Thread
 from unittest.mock import Mock, patch
 
 import pytest
@@ -9,6 +12,7 @@ from opentelemetry.exporter.otlp.proto.http._common import (
     _is_request_too_large,
     _is_retryable,
     _load_session_from_envvar,
+    _post,
 )
 
 
@@ -90,3 +94,25 @@ def test_load_session_returns_value_from_provider():
         ):
             result = _load_session_from_envvar(_CRED_ENVVAR)
     assert result is mock_session
+
+
+class _OkHandler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def test_post_with_infinite_timeout_sends_the_request():
+    server = HTTPServer(("127.0.0.1", 0), _OkHandler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = "http://127.0.0.1:{}/v1/traces".format(server.server_address[1])
+        assert _post(url, b"data", {}, inf, None) == (200, "OK")
+    finally:
+        server.shutdown()
+        server.server_close()

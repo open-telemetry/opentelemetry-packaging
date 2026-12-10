@@ -9,6 +9,7 @@ accounting on both directions, PING replies, and GOAWAY handling.
 No server push (disabled via SETTINGS), no priorities, no concurrent streams.
 """
 
+import math
 import socket
 import ssl
 import struct
@@ -63,7 +64,8 @@ class StreamReset(TransportError):
 
 class Deadline:
     def __init__(self, timeout):
-        self._expires = None if timeout is None else time.monotonic() + timeout
+        no_limit = timeout is None or timeout == math.inf
+        self._expires = None if no_limit else time.monotonic() + timeout
 
     def remaining(self):
         if self._expires is None:

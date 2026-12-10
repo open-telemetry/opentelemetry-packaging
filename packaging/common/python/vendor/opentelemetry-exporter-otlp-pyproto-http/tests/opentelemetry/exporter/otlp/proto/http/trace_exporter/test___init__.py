@@ -4,6 +4,7 @@
 # pylint: disable=protected-access
 
 import unittest
+from math import inf
 from unittest.mock import patch
 from urllib.error import URLError
 
@@ -18,6 +19,8 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
 from opentelemetry.sdk.trace.export import SpanExportResult
 
 _UNIFORM = "opentelemetry.exporter.otlp.proto.http.trace_exporter.uniform"
+_POST = "opentelemetry.exporter.otlp.proto.http.trace_exporter._post"
+_MONOTONIC = "opentelemetry.exporter.otlp.proto.http.trace_exporter.monotonic"
 _ENCODE = "opentelemetry.exporter.otlp.proto.http.trace_exporter.encode_spans"
 
 
@@ -222,12 +225,58 @@ class TestOTLPSpanExporter(unittest.TestCase):
         self.assertEqual(result, SpanExportResult.FAILURE)
         exporter.shutdown()
 
+    # ── _export inline retry (#247) ───────────────────────────────────────────
+
+    def test_export_retry_gets_only_remaining_time(self):
+        exporter = OTLPSpanExporter(timeout=10)
+        with patch(_POST, side_effect=[URLError("stale"), _ok()]) as post:
+            with patch(_MONOTONIC, side_effect=[100.0, 109.0]):
+                self.assertEqual(exporter._export(b"data", 10.0), _ok())
+        self.assertEqual(post.call_count, 2)
+        self.assertEqual(post.call_args_list[0].args[3], 10.0)
+        self.assertEqual(post.call_args_list[1].args[3], 1.0)
+        exporter.shutdown()
+
+    def test_export_retry_skipped_when_time_is_up(self):
+        exporter = OTLPSpanExporter(timeout=10)
+        error = URLError("timed out")
+        with patch(_POST, side_effect=[error]) as post:
+            with patch(_MONOTONIC, side_effect=[100.0, 110.0]):
+                with self.assertRaises(URLError) as raised:
+                    exporter._export(b"data", 10.0)
+        self.assertIs(raised.exception, error)
+        self.assertEqual(post.call_count, 1)
+        exporter.shutdown()
+
+    def test_export_retry_with_infinite_timeout(self):
+        exporter = OTLPSpanExporter(timeout=inf)
+        with patch(_POST, side_effect=[URLError("stale"), _ok()]) as post:
+            with patch(_MONOTONIC, side_effect=[100.0, 1e9]):
+                self.assertEqual(exporter._export(b"data", inf), _ok())
+        self.assertEqual(post.call_args_list[0].args[3], inf)
+        self.assertEqual(post.call_args_list[1].args[3], inf)
+        exporter.shutdown()
+
+    def test_export_retry_defaults_to_exporter_timeout(self):
+        exporter = OTLPSpanExporter(timeout=10)
+        with patch(_POST, side_effect=[URLError("stale"), _ok()]) as post:
+            with patch(_MONOTONIC, side_effect=[100.0, 104.0]):
+                self.assertEqual(exporter._export(b"data"), _ok())
+        self.assertEqual(post.call_args_list[0].args[3], 10)
+        self.assertEqual(post.call_args_list[1].args[3], 6.0)
+        exporter.shutdown()
+
     # ── shutdown ──────────────────────────────────────────────────────────────
 
     def test_shutdown_sets_flag(self):
         exporter = OTLPSpanExporter()
         self.assertFalse(exporter._shutdown)
         exporter.shutdown()
+        self.assertTrue(exporter._shutdown)
+
+    def test_shutdown_accepts_timeout_millis(self):
+        exporter = OTLPSpanExporter()
+        exporter.shutdown(timeout_millis=1000)
         self.assertTrue(exporter._shutdown)
 
     def test_shutdown_twice_logs_warning(self):
