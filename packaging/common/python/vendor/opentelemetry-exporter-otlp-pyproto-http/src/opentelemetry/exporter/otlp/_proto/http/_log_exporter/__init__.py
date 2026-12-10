@@ -30,6 +30,7 @@ from opentelemetry.exporter.otlp._proto.http._common import (
     _build_ssl_context,
     _is_request_too_large,
     _is_retryable,
+    _is_timeout,
     _post,
 )
 from opentelemetry.metrics import MeterProvider
@@ -172,9 +173,9 @@ class OTLPLogExporter(LogRecordExporter):
                 timeout_sec,
                 self._ssl_context,
             )
-        except URLError:
+        except URLError as error:
             remaining_sec = deadline_sec - monotonic()
-            if remaining_sec <= 0:
+            if _is_timeout(error) or remaining_sec <= 0:
                 raise
             return _post(
                 self._endpoint,
