@@ -254,16 +254,18 @@ class TestOTLPSpanExporter(unittest.TestCase):
                 endpoint="http://127.0.0.1:{}/v1/traces".format(
                     refusing.getsockname()[1]
                 ),
-                timeout=0.05,
+                timeout=0.5,
             )
-            with patch(_UNIFORM, return_value=0.0001):
-                with patch.object(
-                    exporter._shutdown_in_progress,
-                    "wait",
-                    side_effect=lambda seconds: sleep(0.1),
-                ):
-                    result = exporter.export([])
+            with patch.dict("os.environ", {"no_proxy": "*", "NO_PROXY": "*"}):
+                with patch(_UNIFORM, return_value=0.0001):
+                    with patch.object(
+                        exporter._shutdown_in_progress,
+                        "wait",
+                        side_effect=lambda seconds: sleep(0.6),
+                    ) as wait:
+                        result = exporter.export([])
         self.assertEqual(result, SpanExportResult.FAILURE)
+        wait.assert_called_once()
         exporter.shutdown()
 
     # ── shutdown ──────────────────────────────────────────────────────────────
