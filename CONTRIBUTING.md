@@ -322,7 +322,7 @@ See [the image documentation](packaging/images/README.md) for configuration, ima
 
 ### Go command unit tests (fast, no containers)
 
-Unit tests cover the Go commands, the package builder, package-image configuration, build-plan selection, the OBS client, repository metadata verification, and mirror sync planning.
+Unit tests cover the Go commands, the package builder, the payload expansion, package-image configuration, build-plan selection, the OBS client, repository metadata verification, and mirror sync planning.
 
 ```sh
 make go-unit-tests
