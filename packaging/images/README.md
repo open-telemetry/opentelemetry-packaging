@@ -40,9 +40,9 @@ Images are published automatically from accepted upstream version pins, independ
 
 | Task | Description |
 | --- | --- |
-| `make images [ARCH=<arch>]` | Build images for all configured packages with an optional architecture override (default: `amd64`). |
-| `make image-<component>` | Build the selected package’s DEB and image. |
-| `make image-packages-<component>` | Build only the intermediate DEB used by the image. |
+| `make images [ARCH=<arch>]` | Build images for all configured packages with an optional architecture override (default: `amd64`). An architecture other than the host's needs CPU emulation; see [Building packages](../../CONTRIBUTING.md#building-packages). |
+| `make image-<component>` | Build the selected package’s DEB with debbuild, as OBS does, and its image. |
+| `make image-packages-<component>` | Build only the intermediate DEB used by the image: the component’s OBS sources, built with debbuild in a container. |
 | `make integration-test-images [ARCH=<arch>]` | Build and test all configured package images with an optional architecture override (default: `amd64`). |
 | `make integration-test-image-<component>` | Build the selected package’s image and test its contents and `cp` command. |
 

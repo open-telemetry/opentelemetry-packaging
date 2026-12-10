@@ -7,7 +7,7 @@ Implemented
 ## Context
 
 The system packages need to reach users as signed DEB and RPM repositories that `apt` and `dnf` can install from and upgrade against.
-As of the beginning of November 2026, the Debian and Ubuntu packages come from nfpm (`make deb-packages`) and never pass through a build service, so nothing signs them or generates repository metadata for them.
+As of the beginning of November 2026, the Debian and Ubuntu packages come from [nfpm](https://github.com/goreleaser/nfpm) and never pass through a build service, so nothing signs them or generates repository metadata for them.
 The Fedora and EPEL RPMs used to build in [Fedora COPR](https://copr.fedorainfracloud.org/coprs/opentelemetry/opentelemetry-packaging/), which signs them and serves a repository.
 COPR, however, only builds RPMs, and it builds every component at once from a release tag.
 
@@ -43,6 +43,7 @@ The work is split into phases.
 4. **Retire GitHub Pages.** Stop publishing the unsigned repositories on GitHub Pages.
    The repository no longer contains their workflow or landing page, and the install instructions point users at `packages.opentelemetry.io`.
    GitHub Pages is turned off, and the `gh-pages` branch is deleted; its last commit is kept as the `gh-pages-archive` tag.
+   The nfpm build is removed as well ([#209](https://github.com/open-telemetry/opentelemetry-packaging/issues/209)): every package, in CI, locally, and in the package images, is built from the OBS spec with debbuild or rpmbuild, and no package is attached to a GitHub release any more.
 
 ### Goals
 
@@ -55,7 +56,6 @@ The work is split into phases.
 
 - Running our own build service instance.
 - Nightly or development channels.
-- Changing how the GitHub release assets are versioned.
 
 ### Vocabulary
 
@@ -84,8 +84,8 @@ The version of the agents to install is tracked in dedicated files in the GitHub
 A package version has the form `<component version>-<package release>`.
 The component version says which agent the package ships, and the package release says which packaging of that agent it is.
 
-This scheme applies to the packages on OBS only.
-The GitHub release assets keep the repository release tag version.
+This scheme applies to every package, wherever it is built: OBS, CI, and local builds all build the same spec.
+The repository's own release tags version the repository only, and no package is built from them.
 
 The metapackage declares its relations without versions and ships only a README, so it does not change when other packages do.
 Its version is bumped by hand when its relations or contents change, for example when a new package joins the suite.
@@ -200,7 +200,7 @@ Instead, CI prepares everything a build needs, as Kubernetes does (see [Prior ar
 For each package, `make obs-sources` (or `make obs-sources-<component>`) writes the 2 files that make up its OBS sources.
 
 - `<package>-<version>.tar.gz` holds the prepared package contents for every architecture, a directory per architecture, plus the file lists.
-  It is prepared with the same code as the nfpm packages, so the contents cannot drift between the two.
+  The packages built in CI and locally, and the package images, come from the same archive, so what is tested is what OBS ships.
 - `<package>.spec` is the packaging recipe, rendered from the same component metadata.
   It has no build step: its install step only copies the directory for the build architecture.
 

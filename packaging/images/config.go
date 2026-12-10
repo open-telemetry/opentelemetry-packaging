@@ -67,7 +67,7 @@ func Load(packagingDir string) (Config, error) {
 			return cfg, fmt.Errorf("invalid or duplicate architecture %q", arch.Arch)
 		}
 		// The value reaches Make recipes and $GITHUB_OUTPUT unquoted, and
-		// otherwise only fails deep inside build-packages once CI has already
+		// otherwise only fails deep inside the package build once CI has already
 		// provisioned a runner for it.
 		if !builder.SupportedArchitecture(arch.Arch) {
 			return cfg, fmt.Errorf("unsupported architecture %q (expected one of %s)", arch.Arch, strings.Join(builder.Architectures, ", "))
@@ -120,10 +120,10 @@ func (c Config) Platforms() string {
 }
 
 // sharedInputs are the paths besides changes.PackageInputs that every image
-// build reads: the image tooling, the nfpm build it extracts, and the planner
-// that versions it.
+// build reads: the image tooling, the spec generator and debbuild script that
+// build the DEB it extracts, and the planner that versions it.
 var sharedInputs = []string{
-	"packaging/images", "cmd/build-packages", "cmd/package-metadata",
+	"packaging/images", "cmd/build-spec/obs", "packaging/repo/debbuild-rebuild.sh", "cmd/package-metadata",
 	"packaging/tests/images", "testutil", ".github/workflows/images.yml",
 }
 

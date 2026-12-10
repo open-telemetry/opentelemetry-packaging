@@ -204,10 +204,10 @@ The lifecycle targets cover categories 3, 4, and 5 in `packaging/tests/lifecycle
 The vendor targets cover category 6 in `packaging/tests/vendor/`.
 The per-language E2E targets cover categories 7 and 8 in `packaging/tests/<language>/` (the declarative-configuration scenarios run in the DEB targets).
 
-The upgrade scenarios install from a second local repository (`build/local-repo/{apt,rpm}-next`) that serves an injector built at `NEXT_VERSION` (defaults to `VERSION.1`) with a modified `default_env.conf`.
+The upgrade scenarios install from a second local repository (`build/local-repo/{apt,rpm}-next`) that serves an injector built at `NEXT_VERSION` (defaults to the injector's version pin followed by `.1`) with a modified `default_env.conf`.
 The modification is required because dpkg and rpm skip conffile-conflict handling entirely when the pristine contents are identical between versions.
 
-The vendor scenarios install from a third local repository (`build/local-repo/{apt,rpm}-vendor`) that serves the mock `acme-java-autoinstrumentation` package built by `packaging/tests/vendor/mkvendor`.
+The vendor scenarios install from a third local repository (`build/local-repo/{apt,rpm}-vendor`) that serves the mock `acme-java-autoinstrumentation` package, built with debbuild or rpmbuild from the OBS sources `packaging/tests/vendor/mkvendor` writes.
 The vendor repository is kept separate so the E2E suites never see two providers of the same virtual package.
 
 ## Priority order

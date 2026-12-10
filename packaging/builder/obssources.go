@@ -198,8 +198,8 @@ func sourceDateEpoch() (time.Time, error) {
 //
 // SOURCE_DATE_EPOCH is the reproducible-builds convention for the timestamp a
 // build should record instead of the current time, as seconds since the Unix
-// epoch (https://reproducible-builds.org/specs/source-date-epoch/). nfpm reads
-// it for the same purpose. Unset, the build records the current time.
+// epoch (https://reproducible-builds.org/specs/source-date-epoch/). Unset, the
+// build records the current time.
 func buildTime() (t time.Time, set bool, err error) {
 	v := os.Getenv("SOURCE_DATE_EPOCH")
 	if v == "" {

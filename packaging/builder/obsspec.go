@@ -72,20 +72,18 @@ type obsSpecData struct {
 
 // OBSVersionRelease returns the Version and Release fields of the spec.
 //
-// The version is the one nfpm writes into its DEB packages, a pre-release
-// suffix after a tilde, so packages from both producers compare the same way.
-// debbuild always joins the two fields with a hyphen, so the release cannot be
-// empty the way nfpm allows; an explicit packaging revision wins over the
+// A semver pre-release goes after a tilde, which sorts it below the release
+// in both dpkg and rpm. debbuild always joins the two fields with a hyphen, so
+// the release cannot be empty; an explicit packaging revision wins over the
 // default of 1. The Open Build Service replaces the Release field with its own
-// commit and build counters, so there the revision grows with every commit and
-// stays above the unrevised version nfpm writes.
+// commit and build counters, so there the revision grows with every commit.
 func OBSVersionRelease(cfg Config) (version, release string, err error) {
 	v := strings.TrimPrefix(strings.TrimSpace(cfg.Version), "v")
 	if v == "" {
 		return "", "", fmt.Errorf("empty version")
 	}
 
-	// A version that is not semver is used as it is, as nfpm does.
+	// A version that is not semver is used as it is.
 	version = v
 	if sv, err := semver.NewVersion(v); err == nil {
 		version = fmt.Sprintf("%d.%d.%d", sv.Major(), sv.Minor(), sv.Patch())
@@ -149,7 +147,7 @@ func WriteOBSSpec(cfg Config, comp Component, w io.Writer) error {
 		Summary: comp.Description,
 		// debbuild has a Summary tag of its own, as rpm does, so the
 		// description section holds the prose alone.
-		Description: comp.formatDescription("rpm"),
+		Description: comp.description(),
 		License:     cfg.license(),
 		URL:         cfg.homepage(),
 		Packager:    cfg.maintainer(),

@@ -10,16 +10,16 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
-The tag push triggers the [Build workflow](.github/workflows/build.yml), which lints, runs the unit and compatibility tests, builds the DEB and RPM packages for `amd64` and `arm64` with the version taken from the tag, and runs the full integration test matrix against the built packages.
-When all tests pass, the `publish-release` job creates a GitHub release with auto-generated notes and all `.deb` and `.rpm` files attached.
-The `publish-release` job runs only in the `open-telemetry/opentelemetry-packaging` repository: tags pushed to forks build and test, but do not create a release.
+The tag only versions the repository: no workflow runs on it, and nothing is built or attached to a GitHub release.
+Each package carries the version of the upstream agent it ships, from its version pin, not the repository tag.
+Tag a commit of `main`: the [Build workflow](.github/workflows/build.yml) has built and tested it already, on its way there.
 
-Installable packages are not published from the release.
+Packages are not published from a release either.
 The [Open Build Service](#building-on-the-open-build-service) builds and signs them, and the [mirror](#mirroring-to-r2) serves them at `packages.opentelemetry.io`.
 
 ## Package images
 
-Package images have a separate release flow and do not wait for a packaging release tag or published DEBs.
+Package images have a separate release flow and do not wait for a repository tag or published DEBs.
 The [Package images workflow](.github/workflows/images.yml) builds, tests, and publishes an affected component when its Renovate-managed upstream pin is merged into `main`.
 Shared configuration, Dockerfile, builder, lifecycle, or image-tooling changes rebuild all configured images.
 The initial merge of the image tooling into `main` selects all configured packages and triggers their first publication after builds and tests pass.

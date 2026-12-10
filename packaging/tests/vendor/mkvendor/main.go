@@ -1,7 +1,7 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// mkvendor builds the mock acme-java-autoinstrumentation package used by the
+// mkvendor writes the sources of the mock acme-java-autoinstrumentation package used by the
 // vendor-replacement integration tests. The package provides the same virtual
 // name as the upstream Java auto-instrumentation package and conflicts with
 // and replaces its concrete name, mirroring the vendor package recipe in
@@ -9,15 +9,17 @@
 // its own conf.d drop-in so the tests can tell vendor and upstream files
 // apart.
 //
-// The package is assembled with packaging/builder, exactly as a real vendor
+// The sources are written with packaging/builder, exactly as a real vendor
 // would: the component declares its relations and brands itself through
-// builder.Config, and builder.Build produces the package. That keeps this mock
-// honest — it exercises the same API surface a vendor depends on, so a change
-// that breaks vendor packages breaks these tests too.
+// builder.Config, and builder.WriteOBSSources writes the spec and the staged
+// source archive, which the Makefile then builds with debbuild and rpmbuild
+// like the upstream packages. That keeps this mock honest — it exercises the
+// same API surface a vendor depends on, so a change that breaks vendor
+// packages breaks these tests too.
 //
 // This is a test-only tool; the mock vendor component deliberately does not
 // live in packaging/builder, where it would show up in the production
-// component list used by cmd/build-packages.
+// component list used by cmd/build-spec/obs.
 package main
 
 import (
@@ -48,7 +50,7 @@ const description = "Mock ACME vendor replacement for the OpenTelemetry Java aut
 
 // vendorComponent is the mock vendor package. Provides carries the virtual
 // name it satisfies, while Conflicts and Replaces name the concrete upstream
-// package it displaces; nfpm renders Replaces as DEB Replaces and RPM
+// package it displaces; the spec renders Replaces as DEB Replaces and RPM
 // Obsoletes.
 var vendorComponent = builder.Component{
 	Name:        "acme-java",
@@ -89,37 +91,29 @@ func vendorContents(builder.Config) (builder.Contents, func(), error) {
 
 func main() {
 	version := flag.String("version", "1.0.0", "package version")
-	arch := flag.String("arch", "amd64", "target architecture: amd64 or arm64")
-	format := flag.String("format", "all", "package format: deb, rpm, or all")
-	output := flag.String("output", "build/packages-vendor", "output directory")
+	output := flag.String("output", "build/obs-sources-vendor", "output directory; the sources go into a subdirectory named after the package")
 	flag.Parse()
-
-	if err := os.MkdirAll(*output, 0o755); err != nil {
-		log.Fatalf("error: creating output directory: %v", err)
-	}
 
 	// The mock ships no lifecycle scripts and stages its payload from a temp
 	// directory, so it needs no PackagingDir: a vendor writing its own
 	// component brings its own layout.
 	cfg := builder.Config{
 		Version:    *version,
-		Arch:       *arch,
-		OutputDir:  *output,
-		Vendor:     "ACME",
 		Maintainer: "The ACME Company",
 		License:    "Apache-2.0",
 		Homepage:   "https://github.com/open-telemetry/opentelemetry-packaging",
 	}
 
-	formats := []string{*format}
-	if *format == "all" {
-		formats = []string{"deb", "rpm"}
+	dir := filepath.Join(*output, vendorComponent.PackageName)
+	if err := os.RemoveAll(dir); err != nil {
+		log.Fatalf("error: %v", err)
 	}
-	for _, f := range formats {
-		outPath, err := builder.Build(cfg, f, vendorComponent)
-		if err != nil {
-			log.Fatalf("error: %v", err)
-		}
-		fmt.Printf("Building %s: %s\n", f, filepath.Base(outPath))
+	// The component is architecture-independent and bundles no
+	// otel-config-check binary, so no binary path is ever asked for.
+	noConfigCheck := func(string) string { return "" }
+	sources, err := builder.WriteOBSSources(cfg, vendorComponent, noConfigCheck, dir)
+	if err != nil {
+		log.Fatalf("error: %v", err)
 	}
+	fmt.Printf("Wrote %s\nWrote %s\n", sources.Spec, sources.Archive)
 }

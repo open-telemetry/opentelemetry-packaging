@@ -7,11 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-	"time"
 
-	"github.com/goreleaser/nfpm/v2/files"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -67,101 +64,33 @@ func payloadFixture(t *testing.T) Contents {
 	}
 }
 
-// TestExpandMatchesNfpm compares Expand with the nfpm preparation it replaced,
-// for both packagers the staging used it for.
-//
-// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
-func TestExpandMatchesNfpm(t *testing.T) {
-	assertMatchesNfpm(t, payloadFixture(t))
-}
-
-// A tree laid over the root directory installs what it holds, never the root.
-//
-// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
-func TestExpandRootTreeMatchesNfpm(t *testing.T) {
+// A tree laid over the root directory installs what it holds, never the root:
+// the directories on the way to its files are implicit, so the staging claims
+// only those a package owns.
+func TestExpandRootTree(t *testing.T) {
 	root := t.TempDir()
-	for _, rel := range []string{"usr/lib/opentelemetry/acme/agent.jar", "etc/opentelemetry/acme/acme.conf"} {
+	files := []string{"usr/lib/opentelemetry/acme/agent.jar", "etc/opentelemetry/acme/acme.conf"}
+	for _, rel := range files {
 		p := filepath.Join(root, rel)
 		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
 		require.NoError(t, os.WriteFile(p, []byte("x"), 0o644))
 	}
-	assertMatchesNfpm(t, Contents{Tree(root, "/")})
-}
 
-// assertMatchesNfpm checks that Expand gives the same paths, kinds, sources,
-// and modes as nfpm's preparation of contents for each packager.
-//
-// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
-func assertMatchesNfpm(t *testing.T, contents Contents) {
-	t.Helper()
-
-	got, err := Expand(contents)
+	entries, err := Expand(Contents{Tree(root, "/")})
 	require.NoError(t, err)
 
-	kinds := map[string]Kind{
-		files.TypeFile:            KindFile,
-		files.TypeConfigNoReplace: KindConfig,
-		files.TypeDir:             KindDir,
-		files.TypeImplicitDir:     KindImplicitDir,
-		files.TypeSymlink:         KindSymlink,
+	kinds := map[string]Kind{}
+	for _, e := range entries {
+		assert.NotEqual(t, "/", e.Destination, "the root itself is never an entry")
+		kinds[e.Destination] = e.Kind
 	}
-
-	for _, packager := range []string{"deb", "rpm"} {
-		t.Run(packager, func(t *testing.T) {
-			prepared, err := files.PrepareForPackager(toNFPM(contents), Umask, packager, false, time.Now())
-			require.NoError(t, err)
-			require.Len(t, got, len(prepared))
-
-			for i, want := range prepared {
-				e := got[i]
-				kind, ok := kinds[want.Type]
-				require.True(t, ok, "unexpected nfpm type %q", want.Type)
-
-				assert.Equal(t, strings.TrimSuffix(want.Destination, "/"), e.Destination, "entry %d", i)
-				// nfpm claims a tree's directories unless they are on its
-				// list of distribution directories; Expand leaves every one
-				// implicit for the staging to decide, so a directory only
-				// has to be a directory on both sides.
-				if kind == KindDir || kind == KindImplicitDir {
-					assert.True(t, e.IsDir(), "%s must be a directory", e.Destination)
-				} else {
-					assert.Equal(t, kind, e.Kind, "kind of %s", e.Destination)
-				}
-				switch e.Kind {
-				case KindFile, KindConfig, KindSymlink:
-					assert.Equal(t, want.Source, e.Source, "source of %s", e.Destination)
-				}
-				// nfpm gives a symbolic link the mode of whatever its target
-				// resolves to from the working directory; staging ignores it.
-				if e.Kind != KindSymlink {
-					assert.Equal(t, want.Mode(), e.Mode, "mode of %s", e.Destination)
-				}
-			}
-		})
-	}
-}
-
-// toNFPM writes contents as the nfpm entries the builder's helpers used to
-// build, for TestExpandMatchesNfpm.
-//
-// TODO(x1unix): Kept only for the nfpm build path; remove it together with nfpm (#209).
-func toNFPM(contents Contents) files.Contents {
-	types := map[Type]string{
-		TypeFile:    files.TypeFile,
-		TypeConfig:  files.TypeConfigNoReplace,
-		TypeDir:     files.TypeDir,
-		TypeTree:    files.TypeTree,
-		TypeSymlink: files.TypeSymlink,
-	}
-	out := make(files.Contents, 0, len(contents))
-	for _, c := range contents {
-		fc := &files.Content{Type: types[c.Type], Source: c.Source, Destination: c.Destination}
-		if c.Type != TypeTree {
-			fc.FileInfo = &files.ContentFileInfo{Mode: c.Mode}
+	for _, rel := range files {
+		dst := "/" + rel
+		assert.Equal(t, KindFile, kinds[dst], "%s", dst)
+		for dir := filepath.Dir(dst); dir != "/"; dir = filepath.Dir(dir) {
+			assert.Equal(t, KindImplicitDir, kinds[dir], "%s", dir)
 		}
-		out = append(out, fc)
 	}
-	return out
 }
 
 func TestExpand(t *testing.T) {
