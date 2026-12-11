@@ -6,7 +6,7 @@ require (
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/aws/aws-sdk-go-v2 v1.49.1
-	github.com/aws/aws-sdk-go-v2/credentials v1.21.10
+	github.com/aws/aws-sdk-go-v2/credentials v1.21.11
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.2
 	github.com/aws/smithy-go v1.29.0
 	github.com/cavaliergopher/cpio v1.0.1
@@ -14,8 +14,8 @@ require (
 	github.com/cenkalti/backoff/v4 v4.3.0
 	github.com/johannesboyne/gofakes3 v1.4.0
 	github.com/klauspost/compress v1.20.5
-	github.com/moby/moby/api v1.57.0
-	github.com/moby/moby/client v0.6.3
+	github.com/moby/moby/api v1.57.1
+	github.com/moby/moby/client v0.6.4
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.45.0
