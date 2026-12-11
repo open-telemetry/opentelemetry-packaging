@@ -26,6 +26,9 @@ from opentelemetry.exporter.otlp._proto.grpc._pygrpc.api import (
 from opentelemetry.exporter.otlp._proto.common._exporter_metrics import (
     create_exporter_metrics,
 )
+from opentelemetry.exporter.otlp._proto.common._timeout import (
+    _normalize_timeout,
+)
 from opentelemetry.exporter.otlp._proto.grpc import (
     _OTLP_GRPC_CHANNEL_OPTIONS,
 )
@@ -264,7 +267,9 @@ class OTLPExporterMixin(ABC, Generic[SDKDataT, ExportServiceRequestT, ExportResu
         else:
             self._channel_options = tuple(_OTLP_GRPC_CHANNEL_OPTIONS)
 
-        self._timeout = timeout or float(environ.get(OTEL_EXPORTER_OTLP_TIMEOUT, 10))
+        self._timeout = _normalize_timeout(
+            timeout or float(environ.get(OTEL_EXPORTER_OTLP_TIMEOUT, 10)), 10.0
+        )
         self._collector_kwargs = None
 
         self._compression = (

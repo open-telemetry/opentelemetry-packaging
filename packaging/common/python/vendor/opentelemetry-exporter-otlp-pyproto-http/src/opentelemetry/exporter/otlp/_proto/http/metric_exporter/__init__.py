@@ -21,6 +21,9 @@ from opentelemetry.exporter.otlp._proto.common._internal import (
 from opentelemetry.exporter.otlp._proto.common._exporter_metrics import (
     create_exporter_metrics,
 )
+from opentelemetry.exporter.otlp._proto.common._timeout import (
+    _normalize_timeout,
+)
 from opentelemetry.exporter.otlp._proto.common._internal.metrics_encoder import (
     OTLPMetricExporterMixin,
     encode_metrics,
@@ -147,11 +150,15 @@ class OTLPMetricExporter(MetricExporter, OTLPMetricExporterMixin):
             environ.get(OTEL_EXPORTER_OTLP_HEADERS, ""),
         )
         self._headers = headers or parse_env_headers(headers_string, liberal=True)
-        self._timeout = timeout or float(
-            environ.get(
-                OTEL_EXPORTER_OTLP_METRICS_TIMEOUT,
-                environ.get(OTEL_EXPORTER_OTLP_TIMEOUT, DEFAULT_TIMEOUT),
-            )
+        self._timeout = _normalize_timeout(
+            timeout
+            or float(
+                environ.get(
+                    OTEL_EXPORTER_OTLP_METRICS_TIMEOUT,
+                    environ.get(OTEL_EXPORTER_OTLP_TIMEOUT, DEFAULT_TIMEOUT),
+                )
+            ),
+            DEFAULT_TIMEOUT,
         )
         self._compression = compression or _compression_from_env()
         self._request_headers = {**_OTLP_HTTP_HEADERS, **self._headers}

@@ -3,6 +3,7 @@
 
 # pylint: disable=protected-access
 
+import math
 import unittest
 from collections.abc import Sequence
 from unittest.mock import Mock, patch, call
@@ -150,6 +151,34 @@ class TestOTLPExporterMixinTimeout(unittest.TestCase):
         with patch.dict("os.environ", {"OTEL_EXPORTER_OTLP_TIMEOUT": "25"}):
             exporter, _ = _make_exporter()
         self.assertEqual(exporter._timeout, 25.0)
+        exporter.shutdown()
+
+    def test_infinite_timeout_is_kept(self):
+        with patch.dict("os.environ", {"OTEL_EXPORTER_OTLP_TIMEOUT": "inf"}):
+            exporter, _ = _make_exporter()
+        self.assertEqual(exporter._timeout, math.inf)
+        exporter.shutdown()
+
+    def test_largest_supported_timeout_is_kept(self):
+        exporter, _ = _make_exporter(timeout=2147483)
+        self.assertEqual(exporter._timeout, 2147483)
+        exporter.shutdown()
+
+    def test_timeout_above_socket_limit_means_no_timeout(self):
+        for timeout in (2147484, 1e10):
+            with self.subTest(timeout=timeout):
+                with self.assertLogs(level="WARNING") as cm:
+                    exporter, _ = _make_exporter(timeout=timeout)
+                self.assertEqual(exporter._timeout, math.inf)
+                self.assertIn("treating it as no timeout", cm.output[0])
+                exporter.shutdown()
+
+    def test_nan_timeout_uses_default(self):
+        with patch.dict("os.environ", {"OTEL_EXPORTER_OTLP_TIMEOUT": "nan"}):
+            with self.assertLogs(level="WARNING") as cm:
+                exporter, _ = _make_exporter()
+        self.assertEqual(exporter._timeout, 10.0)
+        self.assertIn("Invalid export timeout", cm.output[0])
         exporter.shutdown()
 
 
