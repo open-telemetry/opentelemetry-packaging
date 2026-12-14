@@ -20,13 +20,6 @@ def _normalize_timeout(timeout: float, default: float) -> float:
     becomes ``math.inf``, which the transports treat as no limit. NaN is not a
     valid timeout and becomes ``default``. Both cases log a warning.
     """
-    if math.isnan(timeout):
-        _logger.warning(
-            "Invalid export timeout %s seconds, using the default of %s seconds.",
-            timeout,
-            default,
-        )
-        return default
     if timeout > _MAX_TIMEOUT_SEC and timeout != math.inf:
         _logger.warning(
             "Export timeout %s seconds exceeds %s seconds, treating it as no timeout.",
@@ -34,4 +27,11 @@ def _normalize_timeout(timeout: float, default: float) -> float:
             _MAX_TIMEOUT_SEC,
         )
         return math.inf
+    if math.isnan(timeout):
+        _logger.warning(
+            "Invalid export timeout %s seconds, using the default of %s seconds.",
+            timeout,
+            default,
+        )
+        return default
     return timeout

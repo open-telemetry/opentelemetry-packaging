@@ -165,7 +165,7 @@ class TestOTLPExporterMixinTimeout(unittest.TestCase):
         exporter.shutdown()
 
     def test_timeout_above_socket_limit_means_no_timeout(self):
-        for timeout in (2147484, 1e10):
+        for timeout in (2147484, 1e10, 10**400):
             with self.subTest(timeout=timeout):
                 with self.assertLogs(level="WARNING") as cm:
                     exporter, _ = _make_exporter(timeout=timeout)
