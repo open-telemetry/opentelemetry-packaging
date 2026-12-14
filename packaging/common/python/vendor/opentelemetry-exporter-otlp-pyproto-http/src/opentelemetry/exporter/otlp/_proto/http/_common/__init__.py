@@ -86,11 +86,6 @@ def _post(
         raise URLError(error) from error
 
 
-def _is_timeout(error: URLError) -> bool:
-    """Return True if ``error`` is an attempt that ran out of time."""
-    return isinstance(error.reason, TimeoutError)
-
-
 def _load_session_from_envvar(
     cred_envvar: Literal[
         "OTEL_PYTHON_EXPORTER_OTLP_HTTP_LOGS_CREDENTIAL_PROVIDER",
