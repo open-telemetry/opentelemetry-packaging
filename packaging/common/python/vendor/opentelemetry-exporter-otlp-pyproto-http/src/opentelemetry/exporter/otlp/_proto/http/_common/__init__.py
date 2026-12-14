@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import ssl
+from http.client import HTTPException
 from math import inf
 from os import environ
 from typing import Literal
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from opentelemetry.sdk.environment_variables import (
@@ -79,6 +80,10 @@ def _post(
             return response.status, response.reason
     except HTTPError as error:
         return error.code, error.reason
+    except URLError:
+        raise
+    except (OSError, HTTPException) as error:
+        raise URLError(error) from error
 
 
 def _load_session_from_envvar(
