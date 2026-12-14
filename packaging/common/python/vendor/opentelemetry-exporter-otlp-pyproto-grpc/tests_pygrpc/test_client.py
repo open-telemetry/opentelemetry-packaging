@@ -3,6 +3,7 @@
 
 """Unit tests for the gRPC message framing and gzip handling in client.py."""
 
+import math
 import socket
 import zlib
 
@@ -17,10 +18,14 @@ from opentelemetry.exporter.otlp._proto.grpc._pygrpc.client import (
     _gunzip,
     _unframe_messages,
 )
+from opentelemetry.exporter.otlp._proto.grpc._pygrpc import frames
 from opentelemetry.exporter.otlp._proto.grpc._pygrpc.connection import (
     ConnectionTerminated,
+    H2Connection,
     TransportError,
 )
+from opentelemetry.exporter.otlp._proto.grpc._pygrpc.hpack import Decoder
+from opentelemetry.exporter.otlp._proto.grpc._pygrpc.hpack import encode as hpack_encode
 
 
 def _gzip(data):
@@ -224,3 +229,65 @@ def test_target_requires_numeric_port():
         Channel("host:notaport", use_tls=False)
     with pytest.raises(ValueError):
         Channel("hostwithoutport", use_tls=False)
+
+
+def _response_frames(header_sets, body):
+    out = frames.encode_frame(frames.settings_frame({}))
+    out += frames.encode_frame(
+        frames.Frame(
+            frames.HEADERS, frames.FLAG_END_HEADERS, 1, hpack_encode(header_sets[0])
+        )
+    )
+    out += frames.encode_frame(frames.Frame(frames.DATA, 0, 1, body))
+    out += frames.encode_frame(
+        frames.Frame(
+            frames.HEADERS,
+            frames.FLAG_END_HEADERS | frames.FLAG_END_STREAM,
+            1,
+            hpack_encode(header_sets[1]),
+        )
+    )
+    return out
+
+
+def _request_headers(sent):
+    """Decode the client's request header block from the bytes it sent."""
+    data = sent[len(frames.CONNECTION_PREFACE) :]
+    offset = 0
+    while offset < len(data):
+        length, frame = frames.decode_frame_header(
+            data[offset : offset + frames.FRAME_HEADER_LEN]
+        )
+        offset += frames.FRAME_HEADER_LEN
+        payload = data[offset : offset + length]
+        offset += length
+        if frame.type == frames.HEADERS:
+            return dict(Decoder().decode(payload))
+    raise AssertionError("no HEADERS frame sent")
+
+
+def test_unary_call_with_infinite_timeout_has_no_limit(monkeypatch):
+    client_sock, server_sock = socket.socketpair()
+    try:
+        server_sock.sendall(
+            _response_frames(
+                [
+                    [(b":status", b"200"), (b"content-type", b"application/grpc")],
+                    [(b"grpc-status", b"0")],
+                ],
+                _frame_message(b"response", compress=False),
+            )
+        )
+        channel = Channel("host:1", use_tls=False)
+        connection = H2Connection("host", 1, use_tls=False, sock=client_sock)
+        monkeypatch.setattr(channel, "_connect", lambda deadline: connection)
+
+        assert channel.unary_call("/S/M", b"req", timeout=math.inf) == b"response"
+        assert client_sock.gettimeout() is None
+
+        server_sock.setblocking(False)
+        headers = _request_headers(server_sock.recv(1 << 16))
+        assert b"grpc-timeout" not in headers
+    finally:
+        client_sock.close()
+        server_sock.close()
