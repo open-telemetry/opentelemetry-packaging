@@ -15,8 +15,10 @@ from opentelemetry.exporter.otlp._proto.grpc._pygrpc.api import (
 )
 
 from opentelemetry.exporter.otlp._proto.common._internal.metrics_encoder import OTLPMetricExporterMixin, encode_metrics
+from opentelemetry.exporter.otlp._proto.common._timeout import resolve_timeout
 from opentelemetry.exporter.otlp._proto.grpc.exporter import (
     OTLPExporterMixin,
+    _DEFAULT_TIMEOUT,
     _get_credentials,
     environ_to_compression,
 )
@@ -33,6 +35,7 @@ from opentelemetry.sdk.environment_variables import (
     OTEL_EXPORTER_OTLP_METRICS_HEADERS,
     OTEL_EXPORTER_OTLP_METRICS_INSECURE,
     OTEL_EXPORTER_OTLP_METRICS_TIMEOUT,
+    OTEL_EXPORTER_OTLP_TIMEOUT,
 )
 from opentelemetry.sdk.metrics._internal.aggregation import Aggregation
 from opentelemetry.sdk.metrics.export import (
@@ -89,8 +92,11 @@ class OTLPMetricExporter(
                 OTEL_EXPORTER_OTLP_METRICS_CLIENT_CERTIFICATE,
             )
 
-        environ_timeout = environ.get(OTEL_EXPORTER_OTLP_METRICS_TIMEOUT)
-        environ_timeout = float(environ_timeout) if environ_timeout is not None else None
+        timeout = resolve_timeout(
+            timeout,
+            (OTEL_EXPORTER_OTLP_METRICS_TIMEOUT, OTEL_EXPORTER_OTLP_TIMEOUT),
+            _DEFAULT_TIMEOUT,
+        )
 
         compression = (
             environ_to_compression(OTEL_EXPORTER_OTLP_METRICS_COMPRESSION)
@@ -108,7 +114,7 @@ class OTLPMetricExporter(
             insecure=insecure,
             credentials=credentials,
             headers=headers or environ.get(OTEL_EXPORTER_OTLP_METRICS_HEADERS),
-            timeout=timeout or environ_timeout,
+            timeout=timeout,
             compression=compression,
             channel_options=channel_options,
             retryable_error_codes=retryable_error_codes,
