@@ -6,7 +6,7 @@
 # 1.33, and 1.43 were checked directly, and all three pin this stage to the
 # host either way. The fallback only covers an unset or empty value, where the
 # flag would otherwise resolve to the target platform and emulate silently.
-FROM --platform=${BUILDPLATFORM:-$TARGETPLATFORM} debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS extract
+FROM --platform=${BUILDPLATFORM:-$TARGETPLATFORM} debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS extract
 ARG TARGETARCH
 ARG PACKAGE
 # Copy the architecture's whole directory rather than a glob: COPY resolves a
