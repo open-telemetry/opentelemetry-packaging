@@ -4,83 +4,72 @@
 package ruby_test
 
 import (
-	"context"
-	"fmt"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/open-telemetry/opentelemetry-packaging/testutil"
 	"github.com/open-telemetry/opentelemetry-packaging/testutil/otelsink"
 	"github.com/stretchr/testify/assert"
-
+	"github.com/testcontainers/testcontainers-go"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 )
 
-const exportTimeout = 90 * time.Second
-
-type target struct {
-	format    string
-	baseImage string
-}
-
-var matrix = []target{
-	{format: "deb", baseImage: "ruby:3.3-slim-bookworm"},
-	{format: "rpm", baseImage: "fedora:41"},
-}
-
 func TestRubyAutoInstrumentation(t *testing.T) {
-	ctx := context.Background()
-
-	for _, tg := range matrix {
-		tg := tg
-		t.Run(tg.format+"/"+imageSlug(tg.baseImage), func(t *testing.T) {
-			t.Parallel()
-			runRubyCase(t, ctx, tg)
-		})
-	}
+	t.Run("deb/ruby-3.3", func(t *testing.T) {
+		runRubyCase(t, "deb", "ruby:3.3-slim-bookworm", false)
+	})
+	t.Run("rpm/fedora-43", func(t *testing.T) {
+		runRubyCase(t, "rpm", "fedora:43", false)
+	})
 }
 
-func imageSlug(image string) string {
-	return strings.NewReplacer(":", "-", "/", "-").Replace(image)
+func TestRubyDeclarativeConfiguration(t *testing.T) {
+	t.Run("deb/ruby-3.3", func(t *testing.T) {
+		runRubyCase(t, "deb", "ruby:3.3-slim-bookworm", true)
+	})
 }
 
-func runRubyCase(t *testing.T, ctx context.Context, tg target) {
-	arch := testutil.TargetArch()
-	buildArgs := map[string]*string{
-		"BASE_IMAGE": &tg.baseImage,
-		"ARCH":       &arch,
-	}
-	if tg.format == "rpm" {
-		rpmArch := "x86_64"
-		if arch == "arm64" {
-			rpmArch = "aarch64"
-		}
-		buildArgs["RPM_ARCH"] = &rpmArch
-	}
+func TestRubyUnsupportedInterpreter(t *testing.T) {
+	t.Run("deb/debian-12", func(t *testing.T) {
+		container := startRuby(t, "deb", "debian:12-slim", nil, nil)
+		// Verify injection actually happened, so a missing drop-in cannot pass.
+		testutil.ExecSucceeds(t, t.Context(), container, "ruby", "-e", `
+    abort RUBY_VERSION unless RUBY_VERSION.start_with?("3.1.")
+    abort "missing injector" unless ENV.fetch("RUBYOPT").include?("opentelemetry-auto-instrumentation.rb")
+    abort "agent loaded on unsupported Ruby" if defined?(OpenTelemetry) || defined?(Bundler)
+  `)
+	})
+}
 
-	sink := otelsink.Start(t)
-	container := testutil.StartServiceContainerOpts(t, ctx, testutil.ServiceContainerOptions{
-		DockerfilePath:  fmt.Sprintf("packaging/tests/ruby/Dockerfile.%s", tg.format),
-		BuildArgs:       buildArgs,
+func startRuby(t *testing.T, format, image string, env map[string]string, ports []int) testcontainers.Container {
+	t.Helper()
+	return testutil.StartServiceContainerOpts(t, t.Context(), testutil.ServiceContainerOptions{
+		DockerfilePath:  "packaging/tests/ruby/Dockerfile." + format,
+		BuildArgs:       map[string]*string{"BASE_IMAGE": &image},
 		ExposedPorts:    []string{"3000/tcp"},
 		WaitPort:        "3000/tcp",
 		WaitPath:        "/",
-		Env:             sink.Env(),
-		HostAccessPorts: sink.HostAccessPorts(),
+		Env:             env,
+		HostAccessPorts: ports,
 	})
+}
 
-	for range 3 {
-		status := testutil.ContainerHTTPGet(t, ctx, container, "3000/tcp", "/")
-		assert.Equal(t, 200, status)
+func runRubyCase(t *testing.T, format, image string, declarative bool) {
+	t.Helper()
+	sink := otelsink.Start(t)
+	env := sink.Env()
+	// The injector's default sampling rate can drop every request in a short test.
+	env["OTEL_TRACES_SAMPLER"] = "always_on"
+	if declarative {
+		// If the file is ignored, the environment alone cannot export any traces.
+		env["OTEL_TRACES_EXPORTER"] = "none"
+		env["OTEL_CONFIG_FILE"] = "/etc/opentelemetry/ruby/otel-config.yaml"
 	}
-
-	traces := sink.WaitForTraces(t, exportTimeout, func(tr *otelsink.Traces) bool {
-		return tr.WithKind(tracepb.Span_SPAN_KIND_CLIENT).Len() > 0
+	container := startRuby(t, format, image, env, sink.HostAccessPorts())
+	assert.Equal(t, 200, testutil.ContainerHTTPGet(t, t.Context(), container, "3000/tcp", "/"))
+	traces := sink.WaitForTraces(t, 90*time.Second, func(tr *otelsink.Traces) bool {
+		return tr.WithKind(tracepb.Span_SPAN_KIND_CLIENT).WithResourceAttribute("service.name", "ruby-testapp").Len() > 0
 	})
-	spans := traces.
-		WithKind(tracepb.Span_SPAN_KIND_CLIENT).
-		WithResourceAttribute("service.name", "ruby-testapp").
-		Spans()
-	assert.NotEmpty(t, spans, "Ruby auto-instrumentation should export a client span")
+	spans := traces.WithKind(tracepb.Span_SPAN_KIND_CLIENT).WithResourceAttribute("service.name", "ruby-testapp").Spans()
+	assert.Equal(t, "OpenTelemetry::Instrumentation::Net::HTTP", spans[0].Scope.GetName())
 }

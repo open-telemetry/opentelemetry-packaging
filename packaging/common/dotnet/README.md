@@ -13,6 +13,7 @@ The injector resolves the agent path as `<prefix>/<libc>`; only the glibc varian
 
 When combined with the `opentelemetry-injector` package, .NET applications are automatically instrumented.
 The agent path prefix is registered via a drop-in configuration file at `/etc/opentelemetry/injector/conf.d/dotnet.conf`.
+The same file sets `dotnet_auto_instrumentation_minimum_dotnet_major_version=10`, so the injector skips applications that target .NET 9 or older, which the bundled agent no longer supports.
 
 ## Configuration
 
@@ -39,6 +40,9 @@ export OTEL_EXPERIMENTAL_FILE_BASED_CONFIGURATION_ENABLED=true
 ```bash
 export OTEL_CONFIG_FILE=/etc/opentelemetry/dotnet/otel-config.yaml
 ```
+
+On an RPM host, removing this package renames an edited `otel-config.yaml` to `otel-config.yaml.rpmsave`, and installing it again writes the shipped file beside it, silently.
+A copy outside `/etc/opentelemetry/dotnet/` is not touched by either.
 
 ## Supported libraries
 

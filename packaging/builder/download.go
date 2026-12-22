@@ -4,11 +4,8 @@
 package builder
 
 import (
-	"archive/tar"
 	"archive/zip"
 	"bufio"
-	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -22,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -388,369 +386,6 @@ func downloadNodejsAgent(cfg Config, destDir string) error {
 	return nil
 }
 
-// RubyGems registry endpoints are variables so tests can replace them.
-var (
-	rubygemsAPIBaseURL       = "https://rubygems.org/api/v1"
-	rubygemsDownloadsBaseURL = "https://rubygems.org/downloads"
-)
-
-type rubyGemPin struct {
-	Name     string
-	Version  string
-	Platform string
-}
-
-var rubyPlatforms = []string{
-	"x86_64-linux-gnu",
-	"aarch64-linux-gnu",
-	"x86-linux-gnu",
-	"x86_64-linux-musl",
-	"aarch64-linux-musl",
-	"x86-linux-musl",
-	"arm64-darwin",
-	"x86_64-darwin",
-}
-
-func splitRubyResolvedVersion(resolved string) (string, string) {
-	for _, platform := range rubyPlatforms {
-		suffix := "-" + platform
-		if strings.HasSuffix(resolved, suffix) {
-			return strings.TrimSuffix(resolved, suffix), platform
-		}
-	}
-	return resolved, "ruby"
-}
-
-// parseRubyGemLock reads the resolved artifacts from the GEM/specs section of
-// a Bundler lockfile. Dependency edges are indented more deeply than the
-// resolved specs, so they are deliberately ignored here.
-func parseRubyGemLock(path string) ([]rubyGemPin, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-
-	var pins []rubyGemPin
-	inSpecs := false
-	for _, line := range strings.Split(string(data), "\n") {
-		if line == "  specs:" {
-			inSpecs = true
-			continue
-		}
-		if !inSpecs {
-			continue
-		}
-		if line != "" && !strings.HasPrefix(line, " ") {
-			break
-		}
-		if !strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "      ") {
-			continue
-		}
-
-		entry := strings.TrimSpace(line)
-		open := strings.LastIndex(entry, " (")
-		if open <= 0 || !strings.HasSuffix(entry, ")") {
-			continue
-		}
-
-		version, platform := splitRubyResolvedVersion(strings.TrimSuffix(entry[open+2:], ")"))
-		pins = append(pins, rubyGemPin{
-			Name:     entry[:open],
-			Version:  version,
-			Platform: platform,
-		})
-	}
-
-	if len(pins) == 0 {
-		return nil, fmt.Errorf("no gems found in %s", path)
-	}
-	return pins, nil
-}
-
-// rubyBundlePins selects one artifact per resolved gem for the requested
-// target architecture. When Bundler records both a generic source gem and a
-// target-native variant, prefer the native artifact instead of installing both.
-func rubyBundlePins(pins []rubyGemPin, arch string) ([]rubyGemPin, error) {
-	var targetPlatform string
-	switch arch {
-	case "amd64":
-		targetPlatform = "x86_64-linux-gnu"
-	case "arm64":
-		targetPlatform = "aarch64-linux-gnu"
-	default:
-		return nil, fmt.Errorf("unsupported architecture for Ruby: %s", arch)
-	}
-
-	nativeNames := make(map[string]struct{})
-	for _, pin := range pins {
-		if pin.Platform == targetPlatform {
-			nativeNames[pin.Name] = struct{}{}
-		}
-	}
-
-	var selected []rubyGemPin
-	for _, pin := range pins {
-		switch pin.Platform {
-		case targetPlatform:
-			selected = append(selected, pin)
-		case "ruby":
-			if _, hasNative := nativeNames[pin.Name]; !hasNative {
-				selected = append(selected, pin)
-			}
-		}
-	}
-	if len(selected) == 0 {
-		return nil, fmt.Errorf("Ruby bundle selection is empty for %s", arch)
-	}
-	return selected, nil
-}
-
-func rubyGemFullName(pin rubyGemPin) string {
-	name := pin.Name + "-" + pin.Version
-	if pin.Platform != "" && pin.Platform != "ruby" {
-		name += "-" + pin.Platform
-	}
-	return name
-}
-
-func fetchRubyGemSHA(pin rubyGemPin) (string, error) {
-	url := fmt.Sprintf("%s/versions/%s.json", rubygemsAPIBaseURL, pin.Name)
-	resp, err := httpClient.Get(url)
-	if err != nil {
-		return "", fmt.Errorf("fetching RubyGems metadata for %s: %w", pin.Name, err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("fetching RubyGems metadata for %s: HTTP %d", pin.Name, resp.StatusCode)
-	}
-
-	var versions []struct {
-		Number   string `json:"number"`
-		Platform string `json:"platform"`
-		SHA      string `json:"sha"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&versions); err != nil {
-		return "", fmt.Errorf("decoding RubyGems metadata for %s: %w", pin.Name, err)
-	}
-
-	for _, version := range versions {
-		platform := version.Platform
-		if platform == "" {
-			platform = "ruby"
-		}
-		if version.Number != pin.Version || platform != pin.Platform {
-			continue
-		}
-		if version.SHA == "" {
-			return "", fmt.Errorf("RubyGems metadata for %s has no sha256 digest", rubyGemFullName(pin))
-		}
-		return version.SHA, nil
-	}
-
-	return "", fmt.Errorf(
-		"RubyGems has no %s %s for platform %s",
-		pin.Name,
-		pin.Version,
-		pin.Platform,
-	)
-}
-
-func safeArchivePath(root, name string) (string, error) {
-	if filepath.IsAbs(name) {
-		return "", fmt.Errorf("archive entry has absolute path: %s", name)
-	}
-
-	clean := filepath.Clean(name)
-	if clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
-		return "", fmt.Errorf("archive entry escapes destination: %s", name)
-	}
-	return filepath.Join(root, clean), nil
-}
-
-func extractRubyGem(gemPath, destDir string) error {
-	f, err := os.Open(gemPath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	outer := tar.NewReader(f)
-	var payload []byte
-	for {
-		hdr, err := outer.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("reading gem archive: %w", err)
-		}
-		if hdr.Name != "data.tar.gz" {
-			continue
-		}
-
-		payload, err = io.ReadAll(outer)
-		if err != nil {
-			return fmt.Errorf("reading gem payload: %w", err)
-		}
-		break
-	}
-	if len(payload) == 0 {
-		return fmt.Errorf("%s has no data.tar.gz payload", gemPath)
-	}
-
-	gz, err := gzip.NewReader(bytes.NewReader(payload))
-	if err != nil {
-		return fmt.Errorf("opening gem payload: %w", err)
-	}
-	defer gz.Close()
-
-	inner := tar.NewReader(gz)
-	for {
-		hdr, err := inner.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("reading gem payload: %w", err)
-		}
-
-		target, err := safeArchivePath(destDir, hdr.Name)
-		if err != nil {
-			return err
-		}
-
-		switch hdr.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(target, os.FileMode(hdr.Mode)&os.ModePerm); err != nil {
-				return err
-			}
-		case tar.TypeReg, tar.TypeRegA:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			out, err := os.OpenFile(
-				target,
-				os.O_CREATE|os.O_WRONLY|os.O_TRUNC,
-				os.FileMode(hdr.Mode)&os.ModePerm,
-			)
-			if err != nil {
-				return err
-			}
-			if _, err := io.Copy(out, inner); err != nil {
-				out.Close()
-				os.Remove(target)
-				return err
-			}
-			if err := out.Close(); err != nil {
-				os.Remove(target)
-				return err
-			}
-		case tar.TypeSymlink:
-			if filepath.IsAbs(hdr.Linkname) {
-				return fmt.Errorf("gem symlink has absolute target: %s", hdr.Linkname)
-			}
-			resolved := filepath.Join(filepath.Dir(target), hdr.Linkname)
-			rel, err := filepath.Rel(destDir, resolved)
-			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-				return fmt.Errorf("gem symlink escapes destination: %s -> %s", hdr.Name, hdr.Linkname)
-			}
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			if err := os.Symlink(hdr.Linkname, target); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("unsupported gem archive entry %s (type %d)", hdr.Name, hdr.Typeflag)
-		}
-	}
-
-	return nil
-}
-
-// downloadRubyAgent materializes the Bundler-locked dependency closure without
-// requiring Ruby on the build host. Every .gem is verified against the SHA-256
-// digest published by RubyGems before its payload is extracted.
-func downloadRubyAgent(cfg Config, destDir string) error {
-	lockFile := filepath.Join(cfg.PackagingDir, "common", "ruby", "Gemfile.lock")
-	pins, err := parseRubyGemLock(lockFile)
-	if err != nil {
-		return fmt.Errorf("reading Ruby lockfile: %w", err)
-	}
-
-	pins, err = rubyBundlePins(pins, cfg.Arch)
-	if err != nil {
-		return err
-	}
-
-	gemsDir := filepath.Join(destDir, "gems")
-	if err := os.MkdirAll(gemsDir, 0o755); err != nil {
-		return err
-	}
-
-	var root rubyGemPin
-	for _, pin := range pins {
-		fullName := rubyGemFullName(pin)
-		fmt.Printf("  Fetching Ruby gem %s\n", fullName)
-
-		want, err := fetchRubyGemSHA(pin)
-		if err != nil {
-			return err
-		}
-
-		tmp, err := os.CreateTemp("", "otel-ruby-*.gem")
-		if err != nil {
-			return err
-		}
-		tmpPath := tmp.Name()
-		if err := tmp.Close(); err != nil {
-			os.Remove(tmpPath)
-			return err
-		}
-
-		url := fmt.Sprintf("%s/%s.gem", rubygemsDownloadsBaseURL, fullName)
-		if err := downloadFile(url, tmpPath); err != nil {
-			os.Remove(tmpPath)
-			return err
-		}
-		if err := verifyFileSHA256(tmpPath, want); err != nil {
-			os.Remove(tmpPath)
-			return err
-		}
-
-		gemDest := filepath.Join(gemsDir, fullName)
-		if err := os.MkdirAll(gemDest, 0o755); err != nil {
-			os.Remove(tmpPath)
-			return err
-		}
-		if err := extractRubyGem(tmpPath, gemDest); err != nil {
-			os.Remove(tmpPath)
-			return fmt.Errorf("extracting %s: %w", fullName, err)
-		}
-		os.Remove(tmpPath)
-
-		if pin.Name == "opentelemetry-auto-instrumentation" {
-			root = pin
-		}
-	}
-
-	if root.Name == "" {
-		return fmt.Errorf("Ruby lockfile does not contain opentelemetry-auto-instrumentation")
-	}
-
-	entry := filepath.Join(
-		gemsDir,
-		rubyGemFullName(root),
-		"lib",
-		"opentelemetry-auto-instrumentation.rb",
-	)
-	if err := copyFile(entry, filepath.Join(destDir, "opentelemetry-auto-instrumentation.rb")); err != nil {
-		return fmt.Errorf("installing Ruby injector entry point: %w", err)
-	}
-	return nil
-}
-
 // downloadDotnetAgent fetches the .NET auto-instrumentation (glibc) and extracts
 // it under a glibc/ prefix, matching the layout the OpenTelemetry injector
 // expects (<prefix>/<libc>). Only glibc is bundled: musl-based distros (Alpine)
@@ -876,15 +511,18 @@ func extractZipFile(f *zip.File, destDir string) (retErr error) {
 // pipTimeout is the maximum duration for a pip subprocess.
 const pipTimeout = 10 * time.Minute
 
-// Target Python interpreter the bundled wheels are fetched for. The bundle
-// contains version-specific compiled C extensions (e.g. wrapt), so it is tied
-// to one Python minor version; consumers must run this interpreter version.
-// Keep this in sync with the Python version used by the integration tests
-// (packaging/tests/{deb,rpm}/python/Dockerfile).
-const (
-	targetPythonVersion = "3.11"
-	targetPythonABI     = "cp311"
-)
+// Update packaging/common/python/README.md and the interpreter cases in
+// packaging/tests/python/sitecustomize_test.go after adding a new interpreter here.
+var supportedPythonVersions = []string{"3.10", "3.11", "3.12", "3.13"}
+
+func pythonABITag(pythonVersion string) string {
+	return "cp" + strings.ReplaceAll(pythonVersion, ".", "")
+}
+
+type interpreterCache struct {
+	pythonVersion string
+	downloadDir   string
+}
 
 // pythonExecutable returns the Python interpreter used to drive pip. It prefers
 // "python3" and falls back to "python". The interpreter only runs pip itself;
@@ -1089,64 +727,60 @@ func downloadPythonAgent(cfg Config, destDir string) error {
 
 	python := pythonExecutable()
 
-	fmt.Printf("  Installing Python OTel packages (PyPI, linux/%s, py%s) into %s\n", cfg.Arch, targetPythonVersion, destDir)
-
 	pypiReqFile := filepath.Join(filepath.Dir(destDir), "requirements-pypi.txt")
 	if err := os.WriteFile(pypiReqFile, []byte(strings.Join(pypiReqs, "\n")+"\n"), 0o644); err != nil {
 		return fmt.Errorf("writing PyPI requirements file: %w", err)
 	}
 
-	platformArgs := []string{
-		"--only-binary=:all:",
-		"--python-version", targetPythonVersion,
-		"--implementation", "cp",
-		"--abi", targetPythonABI,
-		"--abi", "abi3",
-		"--abi", "none",
-	}
-	for _, p := range platforms {
-		platformArgs = append(platformArgs, "--platform", p)
-	}
-
 	// Pass 1a: download the full resolved closure into a local cache and
 	// verify it before anything is installed.
-	downloadDir, err := os.MkdirTemp("", "otel-python-download-*")
+	caches := make([]interpreterCache, 0, len(supportedPythonVersions))
+	for _, pythonVersion := range supportedPythonVersions {
+		fmt.Printf("  Resolving Python OTel packages (PyPI, linux/%s, py%s)\n", cfg.Arch, pythonVersion)
+
+		downloadDir, err := os.MkdirTemp("", "otel-python-download-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(downloadDir)
+
+		downloadArgs := []string{
+			"-m", "pip", "download",
+			"--dest", downloadDir,
+			"--quiet",
+		}
+		downloadArgs = append(downloadArgs, pipPlatformArgs(pythonVersion, platforms)...)
+		downloadArgs = append(downloadArgs, "-r", pypiReqFile)
+
+		if err := runPip(python, downloadArgs); err != nil {
+			return fmt.Errorf("resolving for Python %s: %w", pythonVersion, err)
+		}
+		if err := verifyPyPIDownloads(downloadDir); err != nil {
+			return fmt.Errorf("verifying downloaded Python packages for Python %s: %w", pythonVersion, err)
+		}
+
+		caches = append(caches, interpreterCache{pythonVersion: pythonVersion, downloadDir: downloadDir})
+	}
+
+	sharedWheels, wheelsPerVersion, err := partitionWheelsByInterpreter(caches)
 	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(downloadDir)
-
-	downloadArgs := []string{
-		"-m", "pip", "download",
-		"--dest", downloadDir,
-		"--quiet",
-	}
-	downloadArgs = append(downloadArgs, platformArgs...)
-	downloadArgs = append(downloadArgs, "-r", pypiReqFile)
-
-	if err := runPip(python, downloadArgs); err != nil {
-		return err
-	}
-
-	if err := verifyPyPIDownloads(downloadDir); err != nil {
-		return fmt.Errorf("verifying downloaded Python packages: %w", err)
+		return fmt.Errorf("partitioning wheels by interpreter: %w", err)
 	}
 
 	// Pass 1b: install from the verified local cache only. --no-index means
 	// pip cannot fall back to re-fetching a file that was never checked.
-	installArgs := []string{
-		"-m", "pip", "install",
-		"--target", destDir,
-		"--no-compile",
-		"--quiet",
-		"--no-index",
-		"--find-links", downloadDir,
+	fmt.Printf("  Installing %d shared Python OTel package(s) into %s\n", len(sharedWheels), destDir)
+	if err := installWheels(python, sharedWheels, destDir, supportedPythonVersions[0], platforms); err != nil {
+		return fmt.Errorf("installing shared packages: %w", err)
 	}
-	installArgs = append(installArgs, platformArgs...)
-	installArgs = append(installArgs, "-r", pypiReqFile)
 
-	if err := runPip(python, installArgs); err != nil {
-		return err
+	for _, pythonVersion := range supportedPythonVersions {
+		interpreterDir := filepath.Join(destDir, pythonABITag(pythonVersion))
+		wheels := wheelsPerVersion[pythonVersion]
+		fmt.Printf("  Installing %d Python %s package(s) into %s\n", len(wheels), pythonVersion, interpreterDir)
+		if err := installWheels(python, wheels, interpreterDir, pythonVersion, platforms); err != nil {
+			return fmt.Errorf("installing packages for Python %s: %w", pythonVersion, err)
+		}
 	}
 
 	// Pass 2: source requirements built from source (pure-Python, host-agnostic).
@@ -1180,7 +814,187 @@ func downloadPythonAgent(cfg Config, destDir string) error {
 		}
 	}
 
+	if err := removeDirectURLs(destDir); err != nil {
+		return fmt.Errorf("removing direct_url.json files: %w", err)
+	}
+
 	return nil
+}
+
+// removeDirectURLs deletes every *.dist-info/direct_url.json under root and
+// drops its entry from the sibling RECORD. pip writes the file (PEP 610) with
+// the file:// URL of the wheel or source tree it installed from, which here is
+// a fresh temporary directory on the build host: left in place, it makes every
+// build of an unchanged payload differ, and leaks build-machine paths into the
+// installed package. PEP 610 makes the file optional and nothing in the payload
+// reads it.
+func removeDirectURLs(root string) error {
+	return filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || d.Name() != "direct_url.json" {
+			return nil
+		}
+		distInfo := filepath.Dir(path)
+		if !strings.HasSuffix(distInfo, ".dist-info") {
+			return nil
+		}
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+		return dropRecordEntry(
+			filepath.Join(distInfo, "RECORD"),
+			filepath.Base(distInfo)+"/direct_url.json")
+	})
+}
+
+// dropRecordEntry rewrites a dist-info RECORD without the row for entry, a
+// path relative to the installation directory. The other rows are kept
+// byte-for-byte; a dist-info name cannot contain a comma or a quote, so the
+// row for one of its files is never CSV-quoted and always starts with
+// "<entry>,".
+func dropRecordEntry(recordPath, entry string) error {
+	data, err := os.ReadFile(recordPath)
+	if err != nil {
+		return err
+	}
+	lines := strings.SplitAfter(string(data), "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if !strings.HasPrefix(line, entry+",") {
+			kept = append(kept, line)
+		}
+	}
+	if len(kept) == len(lines) {
+		return fmt.Errorf("%s has no entry for %s", recordPath, entry)
+	}
+	info, err := os.Stat(recordPath)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(recordPath, []byte(strings.Join(kept, "")), info.Mode().Perm())
+}
+
+var supportedPythonMinorsPattern = regexp.MustCompile(
+	`_SUPPORTED_PYTHON_MINORS = \([0-9, ]*\)  # supported-python-minors`)
+
+func writeSitecustomize(sourcePath, destPath string, pythonVersions []string) error {
+	data, err := os.ReadFile(sourcePath)
+	if err != nil {
+		return err
+	}
+
+	if found := supportedPythonMinorsPattern.FindAllString(string(data), -1); len(found) != 1 {
+		return fmt.Errorf(
+			"expected exactly 1 supported-python-minors marker in %s, found %d",
+			sourcePath, len(found))
+	}
+
+	minors := make([]string, 0, len(pythonVersions))
+	for _, pythonVersion := range pythonVersions {
+		major, minor, found := strings.Cut(pythonVersion, ".")
+		if !found || major != "3" {
+			return fmt.Errorf("unsupported Python version %q, want \"3.N\"", pythonVersion)
+		}
+		minors = append(minors, minor)
+	}
+
+	replacement := fmt.Sprintf(
+		"_SUPPORTED_PYTHON_MINORS = (%s,)  # supported-python-minors",
+		strings.Join(minors, ", "))
+
+	rewritten := supportedPythonMinorsPattern.ReplaceAllString(string(data), replacement)
+	return os.WriteFile(destPath, []byte(rewritten), 0o644)
+}
+
+func pipPlatformArgs(pythonVersion string, platforms []string) []string {
+	args := []string{
+		"--only-binary=:all:",
+		"--python-version", pythonVersion,
+		"--implementation", "cp",
+		"--abi", pythonABITag(pythonVersion),
+		"--abi", "abi3",
+		"--abi", "none",
+	}
+	for _, platform := range platforms {
+		args = append(args, "--platform", platform)
+	}
+	return args
+}
+
+func partitionWheelsByInterpreter(caches []interpreterCache) (shared []string, perVersion map[string][]string, err error) {
+	if len(caches) == 0 {
+		return nil, nil, fmt.Errorf("no interpreter download caches to partition")
+	}
+
+	wheelsByVersion := make(map[string]map[string]string, len(caches))
+	for _, cache := range caches {
+		entries, err := os.ReadDir(cache.downloadDir)
+		if err != nil {
+			return nil, nil, err
+		}
+		paths := make(map[string]string, len(entries))
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			paths[entry.Name()] = filepath.Join(cache.downloadDir, entry.Name())
+		}
+		wheelsByVersion[cache.pythonVersion] = paths
+	}
+
+	sharedNames := make(map[string]bool)
+	for name, path := range wheelsByVersion[caches[0].pythonVersion] {
+		inEveryCache := true
+		for _, cache := range caches[1:] {
+			if _, ok := wheelsByVersion[cache.pythonVersion][name]; !ok {
+				inEveryCache = false
+				break
+			}
+		}
+		if inEveryCache {
+			sharedNames[name] = true
+			shared = append(shared, path)
+		}
+	}
+	sort.Strings(shared)
+
+	perVersion = make(map[string][]string, len(caches))
+	for _, cache := range caches {
+		var specific []string
+		for name, path := range wheelsByVersion[cache.pythonVersion] {
+			if !sharedNames[name] {
+				specific = append(specific, path)
+			}
+		}
+		sort.Strings(specific)
+		perVersion[cache.pythonVersion] = specific
+	}
+
+	return shared, perVersion, nil
+}
+
+func installWheels(python string, wheels []string, targetDir, pythonVersion string, platforms []string) error {
+	if len(wheels) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		return err
+	}
+
+	args := []string{
+		"-m", "pip", "install",
+		"--target", targetDir,
+		"--no-compile",
+		"--quiet",
+		"--no-index",
+		"--no-deps",
+	}
+	args = append(args, pipPlatformArgs(pythonVersion, platforms)...)
+	args = append(args, wheels...)
+
+	return runPip(python, args)
 }
 
 // runPip runs "python -m pip ..." with a timeout and returns a descriptive error
@@ -1252,29 +1066,35 @@ func copyFile(src, dst string) (retErr error) {
 // Name and Version fields, and writes a sorted list of "name==version" requirement
 // strings to outputPath. sitecustomize.py reads this file at runtime to detect version
 // conflicts between the bundled packages and the application's own dependencies.
-func generateAllDependencies(installDir, outputPath string) error {
-	entries, err := os.ReadDir(installDir)
-	if err != nil {
-		return err
-	}
+func generateAllDependencies(installDirs []string, outputPath string) error {
+	versionByName := map[string]string{}
 
-	var lines []string
-	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasSuffix(entry.Name(), ".dist-info") {
-			continue
-		}
-		metadataPath := filepath.Join(installDir, entry.Name(), "METADATA")
-		data, err := os.ReadFile(metadataPath)
+	for _, installDir := range installDirs {
+		entries, err := os.ReadDir(installDir)
 		if err != nil {
-			continue
+			return err
 		}
-		name, version := parseMetadata(string(data))
-		if name != "" && version != "" {
-			lines = append(lines, fmt.Sprintf("%s==%s", name, version))
+		for _, entry := range entries {
+			if !entry.IsDir() || !strings.HasSuffix(entry.Name(), ".dist-info") {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(installDir, entry.Name(), "METADATA"))
+			if err != nil {
+				continue
+			}
+			name, version := parseMetadata(string(data))
+			if name != "" && version != "" {
+				versionByName[name] = version
+			}
 		}
 	}
 
+	lines := make([]string, 0, len(versionByName))
+	for name, version := range versionByName {
+		lines = append(lines, fmt.Sprintf("%s==%s", name, version))
+	}
 	sort.Strings(lines)
+
 	content := strings.Join(lines, "\n")
 	if len(lines) > 0 {
 		content += "\n"

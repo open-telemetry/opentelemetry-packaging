@@ -3,7 +3,9 @@
 
 # pylint: disable=protected-access
 
+import math
 import unittest
+from math import inf
 from unittest.mock import patch
 from urllib.error import URLError
 
@@ -18,6 +20,9 @@ from opentelemetry.exporter.otlp.proto.http._log_exporter import (
 from opentelemetry.sdk._logs.export import LogRecordExportResult
 
 _UNIFORM = "opentelemetry.exporter.otlp.proto.http._log_exporter.uniform"
+_POST = "opentelemetry.exporter.otlp.proto.http._log_exporter._post"
+_MONOTONIC = "opentelemetry.exporter.otlp.proto.http._log_exporter.monotonic"
+_ENCODE = "opentelemetry.exporter.otlp.proto.http._log_exporter.encode_logs"
 
 
 def _ok():
@@ -88,6 +93,34 @@ class TestOTLPLogExporter(unittest.TestCase):
         self.assertEqual(exporter._timeout, 5.0)
         exporter.shutdown()
 
+    def test_infinite_timeout_is_kept(self):
+        with patch.dict("os.environ", {"OTEL_EXPORTER_OTLP_LOGS_TIMEOUT": "inf"}):
+            exporter = OTLPLogExporter()
+        self.assertEqual(exporter._timeout, math.inf)
+        exporter.shutdown()
+
+    def test_largest_supported_timeout_is_kept(self):
+        exporter = OTLPLogExporter(timeout=2147483)
+        self.assertEqual(exporter._timeout, 2147483)
+        exporter.shutdown()
+
+    def test_timeout_above_socket_limit_means_no_timeout(self):
+        for timeout in (2147484, 1e10, 10**400):
+            with self.subTest(timeout=timeout):
+                with self.assertLogs(level="WARNING") as cm:
+                    exporter = OTLPLogExporter(timeout=timeout)
+                self.assertEqual(exporter._timeout, math.inf)
+                self.assertIn("treating it as no timeout", cm.output[0])
+                exporter.shutdown()
+
+    def test_nan_timeout_uses_default(self):
+        with patch.dict("os.environ", {"OTEL_EXPORTER_OTLP_LOGS_TIMEOUT": "nan"}):
+            with self.assertLogs(level="WARNING") as cm:
+                exporter = OTLPLogExporter()
+        self.assertEqual(exporter._timeout, DEFAULT_TIMEOUT)
+        self.assertIn("Invalid export timeout", cm.output[0])
+        exporter.shutdown()
+
     def test_timeout_arg_overrides_env(self):
         with patch.dict("os.environ", {"OTEL_EXPORTER_OTLP_LOGS_TIMEOUT": "99"}):
             exporter = OTLPLogExporter(timeout=3)
@@ -133,6 +166,41 @@ class TestOTLPLogExporter(unittest.TestCase):
     def test_export_success(self):
         exporter = OTLPLogExporter()
         with patch.object(exporter, "_export", return_value=_ok()):
+            result = exporter.export([])
+        self.assertEqual(result, LogRecordExportResult.SUCCESS)
+        exporter.shutdown()
+
+    def test_max_request_size_defaults_to_64_mib(self):
+        exporter = OTLPLogExporter()
+        self.assertEqual(exporter._max_request_size, 64 * 1024 * 1024)
+        exporter.shutdown()
+
+    def test_max_request_size_arg(self):
+        exporter = OTLPLogExporter(max_request_size=1024)
+        self.assertEqual(exporter._max_request_size, 1024)
+        exporter.shutdown()
+
+    def test_export_drops_request_over_max_request_size(self):
+        exporter = OTLPLogExporter(max_request_size=4)
+        with patch(_ENCODE) as encode, patch.object(exporter, "_export") as export:
+            encode.return_value.SerializeToString.return_value = b"12345"
+            result = exporter.export([])
+        self.assertEqual(result, LogRecordExportResult.FAILURE)
+        export.assert_not_called()
+        exporter.shutdown()
+
+    def test_export_sends_request_at_max_request_size(self):
+        exporter = OTLPLogExporter(max_request_size=5)
+        with patch(_ENCODE) as encode, patch.object(exporter, "_export", return_value=_ok()):
+            encode.return_value.SerializeToString.return_value = b"12345"
+            result = exporter.export([])
+        self.assertEqual(result, LogRecordExportResult.SUCCESS)
+        exporter.shutdown()
+
+    def test_non_positive_max_request_size_disables_limit(self):
+        exporter = OTLPLogExporter(max_request_size=0)
+        with patch(_ENCODE) as encode, patch.object(exporter, "_export", return_value=_ok()):
+            encode.return_value.SerializeToString.return_value = b"12345"
             result = exporter.export([])
         self.assertEqual(result, LogRecordExportResult.SUCCESS)
         exporter.shutdown()
@@ -184,12 +252,58 @@ class TestOTLPLogExporter(unittest.TestCase):
         self.assertEqual(result, LogRecordExportResult.FAILURE)
         exporter.shutdown()
 
+    # ── _export inline retry (#247) ───────────────────────────────────────────
+
+    def test_export_retry_gets_only_remaining_time(self):
+        exporter = OTLPLogExporter(timeout=10)
+        with patch(_POST, side_effect=[URLError("stale"), _ok()]) as post:
+            with patch(_MONOTONIC, side_effect=[100.0, 109.0]):
+                self.assertEqual(exporter._export(b"data", 10.0), _ok())
+        self.assertEqual(post.call_count, 2)
+        self.assertEqual(post.call_args_list[0].args[3], 10.0)
+        self.assertEqual(post.call_args_list[1].args[3], 1.0)
+        exporter.shutdown()
+
+    def test_export_retry_skipped_when_time_is_up(self):
+        exporter = OTLPLogExporter(timeout=10)
+        error = URLError("timed out")
+        with patch(_POST, side_effect=[error]) as post:
+            with patch(_MONOTONIC, side_effect=[100.0, 110.0]):
+                with self.assertRaises(URLError) as raised:
+                    exporter._export(b"data", 10.0)
+        self.assertIs(raised.exception, error)
+        self.assertEqual(post.call_count, 1)
+        exporter.shutdown()
+
+    def test_export_retry_with_infinite_timeout(self):
+        exporter = OTLPLogExporter(timeout=inf)
+        with patch(_POST, side_effect=[URLError("stale"), _ok()]) as post:
+            with patch(_MONOTONIC, side_effect=[100.0, 1e9]):
+                self.assertEqual(exporter._export(b"data", inf), _ok())
+        self.assertEqual(post.call_args_list[0].args[3], inf)
+        self.assertEqual(post.call_args_list[1].args[3], inf)
+        exporter.shutdown()
+
+    def test_export_retry_defaults_to_exporter_timeout(self):
+        exporter = OTLPLogExporter(timeout=10)
+        with patch(_POST, side_effect=[URLError("stale"), _ok()]) as post:
+            with patch(_MONOTONIC, side_effect=[100.0, 104.0]):
+                self.assertEqual(exporter._export(b"data"), _ok())
+        self.assertEqual(post.call_args_list[0].args[3], 10)
+        self.assertEqual(post.call_args_list[1].args[3], 6.0)
+        exporter.shutdown()
+
     # ── shutdown ──────────────────────────────────────────────────────────────
 
     def test_shutdown_sets_flag(self):
         exporter = OTLPLogExporter()
         self.assertFalse(exporter._shutdown)
         exporter.shutdown()
+        self.assertTrue(exporter._shutdown)
+
+    def test_shutdown_accepts_timeout_millis(self):
+        exporter = OTLPLogExporter()
+        exporter.shutdown(timeout_millis=1000)
         self.assertTrue(exporter._shutdown)
 
     def test_shutdown_twice_logs_warning(self):

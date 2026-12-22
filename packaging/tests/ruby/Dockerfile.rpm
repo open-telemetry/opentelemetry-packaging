@@ -1,7 +1,7 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 
-ARG BASE_IMAGE=fedora:41
+ARG BASE_IMAGE=fedora:43
 FROM ${BASE_IMAGE}
 
 ENV LANG=C.UTF-8

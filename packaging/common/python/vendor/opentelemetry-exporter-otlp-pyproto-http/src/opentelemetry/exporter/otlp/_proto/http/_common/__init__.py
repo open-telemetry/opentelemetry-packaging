@@ -2,15 +2,39 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import ssl
+from http.client import HTTPException
+from math import inf
 from os import environ
 from typing import Literal
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from opentelemetry.sdk.environment_variables import (
     _OTEL_PYTHON_EXPORTER_OTLP_HTTP_CREDENTIAL_PROVIDER,
 )
 from opentelemetry.util._importlib_metadata import entry_points
+
+# 64 MiB, in bytes.
+_DEFAULT_MAX_REQUEST_SIZE = 64 * 1024 * 1024
+
+
+class RequestPayloadTooLargeError(Exception):
+    """A serialized OTLP request exceeded the configured ``max_request_size``.
+
+    The class name is emitted as the ``error.type`` attribute on the exporter's
+    failed-export metric, so renaming it changes observable telemetry.
+    """
+
+
+def _is_request_too_large(serialized_data: bytes, max_request_size: int) -> bool:
+    """Return True if the serialized request exceeds a positive size limit.
+
+    The size is measured on the uncompressed serialized request, matching the
+    OTLP specification's "before compression" request-size limit. A
+    ``max_request_size`` of ``0`` (or any non-positive value) disables the
+    check.
+    """
+    return 0 < max_request_size < len(serialized_data)
 
 
 def _is_retryable(status_code: int) -> bool:
@@ -48,10 +72,18 @@ def _post(
 ) -> tuple[int, str]:
     request = Request(url, data=data, headers=headers, method="POST")
     try:
-        with urlopen(request, timeout=timeout_sec, context=ssl_context) as response:
+        with urlopen(
+            request,
+            timeout=None if timeout_sec == inf else timeout_sec,
+            context=ssl_context,
+        ) as response:
             return response.status, response.reason
     except HTTPError as error:
         return error.code, error.reason
+    except URLError:
+        raise
+    except (OSError, HTTPException) as error:
+        raise URLError(error) from error
 
 
 def _load_session_from_envvar(

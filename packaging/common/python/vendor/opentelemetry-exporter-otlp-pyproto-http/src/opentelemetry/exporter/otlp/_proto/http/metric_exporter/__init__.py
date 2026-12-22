@@ -10,7 +10,7 @@ from logging import getLogger
 from os import environ
 from random import uniform
 from threading import Event
-from time import time
+from time import monotonic, time
 from urllib.error import URLError
 from urllib.parse import urlparse
 from zlib import compress
@@ -21,6 +21,9 @@ from opentelemetry.exporter.otlp._proto.common._internal import (
 from opentelemetry.exporter.otlp._proto.common._exporter_metrics import (
     create_exporter_metrics,
 )
+from opentelemetry.exporter.otlp._proto.common._timeout import (
+    _normalize_timeout,
+)
 from opentelemetry.exporter.otlp._proto.common._internal.metrics_encoder import (
     OTLPMetricExporterMixin,
     encode_metrics,
@@ -30,7 +33,10 @@ from opentelemetry.exporter.otlp._proto.http import (
     Compression,
 )
 from opentelemetry.exporter.otlp._proto.http._common import (
+    _DEFAULT_MAX_REQUEST_SIZE,
+    RequestPayloadTooLargeError,
     _build_ssl_context,
+    _is_request_too_large,
     _is_retryable,
     _post,
 )
@@ -104,6 +110,7 @@ class OTLPMetricExporter(MetricExporter, OTLPMetricExporterMixin):
         preferred_aggregation: dict[type, Aggregation] | None = None,
         max_export_batch_size: int | None = None,
         *,
+        max_request_size: int | None = None,
         meter_provider: MeterProvider | None = None,
     ):
         if session is not None:
@@ -111,6 +118,9 @@ class OTLPMetricExporter(MetricExporter, OTLPMetricExporterMixin):
                 "session is not supported by the pure-Python OTLP HTTP "
                 "exporter and will be ignored"
             )
+        self._max_request_size = (
+            _DEFAULT_MAX_REQUEST_SIZE if max_request_size is None else max_request_size
+        )
         self._shutdown_in_progress = Event()
         self._endpoint = endpoint or environ.get(
             OTEL_EXPORTER_OTLP_METRICS_ENDPOINT,
@@ -140,11 +150,15 @@ class OTLPMetricExporter(MetricExporter, OTLPMetricExporterMixin):
             environ.get(OTEL_EXPORTER_OTLP_HEADERS, ""),
         )
         self._headers = headers or parse_env_headers(headers_string, liberal=True)
-        self._timeout = timeout or float(
-            environ.get(
-                OTEL_EXPORTER_OTLP_METRICS_TIMEOUT,
-                environ.get(OTEL_EXPORTER_OTLP_TIMEOUT, DEFAULT_TIMEOUT),
-            )
+        self._timeout = _normalize_timeout(
+            timeout
+            or float(
+                environ.get(
+                    OTEL_EXPORTER_OTLP_METRICS_TIMEOUT,
+                    environ.get(OTEL_EXPORTER_OTLP_TIMEOUT, DEFAULT_TIMEOUT),
+                )
+            ),
+            DEFAULT_TIMEOUT,
         )
         self._compression = compression or _compression_from_env()
         self._request_headers = {**_OTLP_HTTP_HEADERS, **self._headers}
@@ -179,6 +193,7 @@ class OTLPMetricExporter(MetricExporter, OTLPMetricExporterMixin):
             data = compress(serialized_data)
         if timeout_sec is None:
             timeout_sec = self._timeout
+        deadline_sec = monotonic() + timeout_sec
         try:
             return _post(
                 self._endpoint,
@@ -188,11 +203,14 @@ class OTLPMetricExporter(MetricExporter, OTLPMetricExporterMixin):
                 self._ssl_context,
             )
         except URLError:
+            remaining_sec = deadline_sec - monotonic()
+            if remaining_sec <= 0:
+                raise
             return _post(
                 self._endpoint,
                 data,
                 self._request_headers,
-                timeout_sec,
+                remaining_sec,
                 self._ssl_context,
             )
 
@@ -204,6 +222,18 @@ class OTLPMetricExporter(MetricExporter, OTLPMetricExporterMixin):
     ) -> MetricExportResult:
         with self._metrics.export_operation(num_items) as result:
             serialized_data = export_request.SerializeToString()
+            if _is_request_too_large(serialized_data, self._max_request_size):
+                _logger.warning(
+                    "Dropping metrics batch: serialized size %d bytes exceeds max_request_size %d bytes.",
+                    len(serialized_data),
+                    self._max_request_size,
+                )
+                result.error = RequestPayloadTooLargeError(
+                    f"Serialized metrics request size {len(serialized_data)} "
+                    f"bytes exceeds max_request_size "
+                    f"{self._max_request_size} bytes."
+                )
+                return MetricExportResult.FAILURE
             for retry_num in range(_MAX_RETRYS):
                 backoff_seconds = 2**retry_num * uniform(0.8, 1.2)
                 export_error: Exception | None = None

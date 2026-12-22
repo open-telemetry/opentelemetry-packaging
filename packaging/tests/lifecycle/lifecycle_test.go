@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/open-telemetry/opentelemetry-packaging/packaging/builder"
 	"github.com/open-telemetry/opentelemetry-packaging/testutil"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
@@ -61,6 +62,7 @@ var matrix = []target{
 type scenario struct {
 	name    string
 	formats []string // nil means both formats
+	capAdd  []string // extra Linux capabilities for the scenario container
 	run     func(t *testing.T, ctx context.Context, h *harness)
 }
 
@@ -97,7 +99,7 @@ func TestLifecycle(t *testing.T) {
 							t.Parallel()
 							h := &harness{
 								format:    tg.format,
-								container: testutil.StartContainerFromImage(t, ctx, image),
+								container: testutil.StartContainerFromImage(t, ctx, image, sc.capAdd...),
 							}
 							sc.run(t, ctx, h)
 						})
@@ -152,24 +154,24 @@ func (h *harness) exec(t *testing.T, ctx context.Context, cmd ...string) string 
 	return testutil.ExecSucceeds(t, ctx, h.container, cmd...)
 }
 
-// install installs the given packages from the local repository.
-func (h *harness) install(t *testing.T, ctx context.Context, pkgs ...string) {
+// install installs the given packages from the local repository and returns
+// the package manager's output, including scriptlet output.
+func (h *harness) install(t *testing.T, ctx context.Context, pkgs ...string) string {
 	t.Helper()
 	if h.format == "deb" {
-		h.exec(t, ctx, append([]string{"apt-get", "-y", "install"}, pkgs...)...)
-	} else {
-		h.exec(t, ctx, append([]string{"dnf", "-y", "install"}, pkgs...)...)
+		return h.exec(t, ctx, append([]string{"apt-get", "-y", "install"}, pkgs...)...)
 	}
+	return h.exec(t, ctx, append([]string{"dnf", "-y", "install"}, pkgs...)...)
 }
 
-// remove removes the given packages (DEB: keeps conffiles).
-func (h *harness) remove(t *testing.T, ctx context.Context, pkgs ...string) {
+// remove removes the given packages (DEB: keeps conffiles) and returns the
+// package manager's output, including scriptlet output.
+func (h *harness) remove(t *testing.T, ctx context.Context, pkgs ...string) string {
 	t.Helper()
 	if h.format == "deb" {
-		h.exec(t, ctx, append([]string{"apt-get", "-y", "remove"}, pkgs...)...)
-	} else {
-		h.exec(t, ctx, append([]string{"dnf", "-y", "remove"}, pkgs...)...)
+		return h.exec(t, ctx, append([]string{"apt-get", "-y", "remove"}, pkgs...)...)
 	}
+	return h.exec(t, ctx, append([]string{"dnf", "-y", "remove"}, pkgs...)...)
 }
 
 // reinstall reinstalls an already-installed package at the same version.
@@ -243,7 +245,9 @@ func (h *harness) debStatus(t *testing.T, ctx context.Context, pkg string) (stri
 func (h *harness) version(t *testing.T, ctx context.Context, pkg string) string {
 	t.Helper()
 	if h.format == "deb" {
-		return strings.TrimSpace(h.exec(t, ctx, "dpkg-query", "-W", "-f=${Version}", pkg))
+		// The upstream part only, as %{VERSION} is for rpm: the DEB version
+		// carries the packaging revision after a hyphen.
+		return strings.TrimSpace(h.exec(t, ctx, "dpkg-query", "-W", "-f=${source:Upstream-Version}", pkg))
 	}
 	return strings.TrimSpace(h.exec(t, ctx, "rpm", "-q", "--qf", "%{VERSION}", pkg))
 }
@@ -277,11 +281,22 @@ func (h *harness) preloadEntryCount(t *testing.T, ctx context.Context) int {
 	return strings.Count(h.fileContent(t, ctx, preloadPath), injectorLib)
 }
 
-// nextVersion returns the version the next-version repository serves, as
-// exported by the Makefile. Tests fall back to weaker assertions when unset
-// (bare `go test` after `make local-*-repo-next`).
-func nextVersion() string {
-	return os.Getenv("NEXT_VERSION")
+// nextVersion returns the version the next-version repository serves, from
+// the NEXT_VERSION the Makefile exports. Tests fall back to weaker assertions
+// when unset (bare `go test` after `make local-*-repo-next`).
+//
+// NEXT_VERSION is the version the sources are written with, not the one the
+// package carries: the spec turns a semver pre-release such as 1.0.0-rc.1.1
+// into 1.0.0~rc.1.1, so the comparison goes through the same conversion.
+func nextVersion(t *testing.T) string {
+	t.Helper()
+	next := os.Getenv("NEXT_VERSION")
+	if next == "" {
+		return ""
+	}
+	version, _, err := builder.OBSVersionRelease(builder.Config{Version: next})
+	require.NoError(t, err, "NEXT_VERSION %q", next)
+	return version
 }
 
 // requireUpgraded asserts the injector was upgraded to the next version.
@@ -289,7 +304,7 @@ func (h *harness) requireUpgraded(t *testing.T, ctx context.Context, oldVersion 
 	t.Helper()
 	got := h.version(t, ctx, "opentelemetry-injector")
 	require.NotEqual(t, oldVersion, got, "injector version should have changed on upgrade")
-	if next := nextVersion(); next != "" {
+	if next := nextVersion(t); next != "" {
 		require.Equal(t, next, got, "injector should be at the next version")
 	}
 }

@@ -7,9 +7,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,79 +18,44 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRubyBundlePinsSelectsTargetNativeGem(t *testing.T) {
-	pins := []rubyGemPin{
-		{Name: "opentelemetry-auto-instrumentation", Version: "0.1.0", Platform: "ruby"},
-		{Name: "opentelemetry-sdk", Version: "1.11.0", Platform: "ruby"},
-		{Name: "googleapis-common-protos-types", Version: "1.23.0", Platform: "ruby"},
-		{Name: "google-protobuf", Version: "4.36.1", Platform: "ruby"},
-		{Name: "google-protobuf", Version: "4.36.1", Platform: "x86_64-linux-gnu"},
-		{Name: "google-protobuf", Version: "4.36.1", Platform: "aarch64-linux-gnu"},
-		{Name: "logger", Version: "1.7.0", Platform: "ruby"},
+func TestRubyBundlePins(t *testing.T) {
+	cfg := Config{PackagingDir: ".."}
+	version, err := UpstreamVersion(cfg, "ruby")
+	require.NoError(t, err)
+	for arch, platform := range map[string]string{"amd64": "-x86_64-linux-gnu", "arm64": "-aarch64-linux-gnu"} {
+		t.Run(arch, func(t *testing.T) {
+			cfg.Arch = arch
+			pins, err := rubyBundlePins(cfg)
+			require.NoError(t, err)
+			gems := map[string]rubyGemPin{}
+			for _, pin := range pins {
+				assert.NotContains(t, gems, pin.name)
+				gems[pin.name] = pin
+				digest, err := hex.DecodeString(pin.digest)
+				require.NoError(t, err)
+				assert.Len(t, digest, sha256.Size)
+			}
+			assert.Equal(t, platform, gems["google-protobuf"].platform)
+			assert.Equal(t, version, gems["opentelemetry-auto-instrumentation"].version)
+			assert.Contains(t, gems, "opentelemetry-config")
+		})
 	}
-
-	amd64, err := rubyBundlePins(pins, "amd64")
-	require.NoError(t, err)
-	assert.Contains(t, amd64, rubyGemPin{
-		Name: "google-protobuf", Version: "4.36.1", Platform: "x86_64-linux-gnu",
-	})
-	assert.NotContains(t, amd64, rubyGemPin{
-		Name: "google-protobuf", Version: "4.36.1", Platform: "aarch64-linux-gnu",
-	})
-	assert.NotContains(t, amd64, rubyGemPin{
-		Name: "google-protobuf", Version: "4.36.1", Platform: "ruby",
-	})
-	assert.Contains(t, amd64, rubyGemPin{Name: "logger", Version: "1.7.0", Platform: "ruby"})
-
-	arm64, err := rubyBundlePins(pins, "arm64")
-	require.NoError(t, err)
-	assert.Contains(t, arm64, rubyGemPin{
-		Name: "google-protobuf", Version: "4.36.1", Platform: "aarch64-linux-gnu",
-	})
 }
 
-func TestParseRubyGemLock(t *testing.T) {
-	lock := `GEM
-  remote: https://rubygems.org/
-  specs:
-    google-protobuf (4.36.1-x86_64-linux-gnu)
-      bigdecimal
-    opentelemetry-api (1.9.0)
-      logger
-
-PLATFORMS
-  x86_64-linux-gnu
-`
-	path := filepath.Join(t.TempDir(), "Gemfile.lock")
-	require.NoError(t, os.WriteFile(path, []byte(lock), 0o644))
-
-	pins, err := parseRubyGemLock(path)
-	require.NoError(t, err)
-	assert.Equal(t, []rubyGemPin{
-		{Name: "google-protobuf", Version: "4.36.1", Platform: "x86_64-linux-gnu"},
-		{Name: "opentelemetry-api", Version: "1.9.0", Platform: "ruby"},
-	}, pins)
-}
-
-func TestFetchRubyGemSHASelectsPlatformArtifact(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/versions/google-protobuf.json", r.URL.Path)
-		fmt.Fprint(w, `[
-  {"number":"4.36.1","platform":"ruby","sha":"generic"},
-  {"number":"4.36.1","platform":"x86_64-linux-gnu","sha":"target"}
-]`)
-	}))
-	defer server.Close()
-
-	previous := rubygemsAPIBaseURL
-	rubygemsAPIBaseURL = server.URL
-	t.Cleanup(func() { rubygemsAPIBaseURL = previous })
-
-	sha, err := fetchRubyGemSHA(rubyGemPin{
-		Name: "google-protobuf", Version: "4.36.1", Platform: "x86_64-linux-gnu",
-	})
-	require.NoError(t, err)
-	assert.Equal(t, "target", sha)
+func TestRubyRejectsIncompleteLock(t *testing.T) {
+	cfg := Config{PackagingDir: t.TempDir(), Arch: "amd64"}
+	dir := filepath.Join(cfg.PackagingDir, "common", "ruby")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	lock := filepath.Join(dir, "Gemfile.lock")
+	spec := "google-protobuf (4.37.1-aarch64-linux-gnu)"
+	data := "GEM\n  specs:\n    " + spec + "\n      rake (~> 13.3)\n\nCHECKSUMS\n"
+	require.NoError(t, os.WriteFile(lock, []byte(data), 0o644))
+	_, err := rubyBundlePins(cfg)
+	require.ErrorContains(t, err, "missing SHA-256")
+	data += "  " + spec + " sha256=" + strings.Repeat("a", 64) + "\n"
+	require.NoError(t, os.WriteFile(lock, []byte(data), 0o644))
+	_, err = rubyBundlePins(cfg)
+	require.ErrorContains(t, err, "missing native google-protobuf for amd64")
 }
 
 func writeTestGem(t *testing.T, files map[string]string) string {
@@ -147,6 +111,5 @@ func TestExtractRubyGemRejectsTraversal(t *testing.T) {
 	gem := writeTestGem(t, map[string]string{"../escape": "nope"})
 
 	err := extractRubyGem(gem, t.TempDir())
-	require.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), "escapes destination"))
+	require.ErrorContains(t, err, "invalid gem path")
 }

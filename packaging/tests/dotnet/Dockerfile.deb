@@ -12,9 +12,9 @@
 # multiple apt-based .NET base images. The OTLP endpoint and per-test test.id
 # come from the sink's Env at run time.
 
-ARG BASE_IMAGE=mcr.microsoft.com/dotnet/aspnet:9.0-bookworm-slim
+ARG BASE_IMAGE=mcr.microsoft.com/dotnet/aspnet:10.0-noble
 
-FROM mcr.microsoft.com/dotnet/sdk:9.0-bookworm-slim AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0-noble AS build
 COPY packaging/tests/shared/dotnet/ /src/
 # Single-threaded build without the shared Roslyn compiler server: the
 # parallel path crashes with SIGILL under .NET 9 in arm64 VMs on Apple M4

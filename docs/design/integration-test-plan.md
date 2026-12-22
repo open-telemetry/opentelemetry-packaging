@@ -69,6 +69,8 @@ Validate that the injector's lifecycle scripts correctly manage `/etc/ld.so.prel
 | Remove cleans up the injector path from `/etc/ld.so.preload` | Pre-uninstall |
 | Remove deletes `/etc/ld.so.preload` if it becomes empty | Cleanup |
 | Remove preserves other entries in `/etc/ld.so.preload` | Non-destructive |
+| Remove warns instead of reporting success when `/etc/ld.so.preload` is immutable | Failed rewrite |
+| Remove and upgrade delete `/etc/ld.so.preload.tmp.*` files left by a killed earlier run | Stale tmpfiles |
 
 **Implementation:** Install/remove the injector package in a container and inspect `/etc/ld.so.preload` at each stage.
 Implemented in `packaging/tests/lifecycle/preload_test.go`.
@@ -99,6 +101,7 @@ Validate that configuration files are handled correctly across package lifecycle
 | User adds `99-custom.conf` in `conf.d/`: injector reads it | Custom drop-in |
 | User modifies `default_env.conf` to set `OTEL_SERVICE_NAME`: value is applied | Env var override |
 | User modifies `default_env.conf`: package upgrade preserves the modification | Modified conffile on upgrade |
+| User modifies `default_env.conf`, then removes and reinstalls (RPM): the install warns about the `.rpmsave` | Edits saved on remove are not lost silently |
 
 **Implementation:** Install packages, modify config files, upgrade/remove, and assert on file state and application behavior.
 Implemented in `packaging/tests/lifecycle/config_test.go`.
@@ -121,7 +124,7 @@ Validate that individual packages and combinations install correctly via `apt`/`
 Removing the injector does remove the `opentelemetry` metapackage, which hard-depends on it; the language packages stay installed.
 
 **Implementation:** Run `apt install`/`apt remove` sequences in containers and verify package state with `dpkg -l`.
-Implemented in `packaging/tests/lifecycle/install_test.go`, for Python as well.
+Implemented in `packaging/tests/lifecycle/install_test.go` for all language packages.
 
 ### 6. Vendor replacement
 
@@ -154,6 +157,7 @@ Implemented in `packaging/tests/vendor/vendor_test.go`; the mock package is buil
 
 Implemented for Java, Node.js, .NET, Python, and Ruby across DEB and RPM.
 The Ruby scenario starts an application with no OpenTelemetry dependency in its Gemfile and asserts that injector-activated instrumentation exports an OTLP client span.
+On Debian 12, the test verifies that the injector sets `RUBYOPT` and that Ruby 3.1 starts without loading the agent.
 
 ### 8. Declarative configuration E2E
 
@@ -161,6 +165,7 @@ One scenario per language (`Test<Lang>DeclarativeConfiguration`, DEB and one bas
 the workload container sets `OTEL_CONFIG_FILE` to the shipped `/etc/opentelemetry/<language>/otel-config.yaml` (plus `OTEL_EXPERIMENTAL_FILE_BASED_CONFIGURATION_ENABLED=true` for .NET), and the test asserts traces arrive at the sink.
 This proves the whole declarative chain: the shipped file is valid, the `${VAR}` interpolations pick up the endpoint, service name, and resource attributes the injector injects (the sink's per-test `test.id` arrives via `attributes_list`), and each agent's file configurator activates — including sitecustomize.py's `otel-config-check` validation for Python and the `startNodeSDK` routing in the Node.js `register.js` wrapper.
 Declarative runs assert traces only: under `OTEL_CONFIG_FILE` the SDKs ignore the env-var schedule tuning the images set, so metrics follow the default 60-second cadence.
+The Ruby scenario sets `OTEL_TRACES_EXPORTER=none` so it can only pass when the file configures the exporter.
 The scenarios run inside the `integration-test-deb-<language>` targets.
 
 ## Test infrastructure
@@ -207,10 +212,10 @@ The lifecycle targets cover categories 3, 4, and 5 in `packaging/tests/lifecycle
 The vendor targets cover category 6 in `packaging/tests/vendor/`.
 The per-language E2E targets cover categories 7 and 8 in `packaging/tests/<language>/` (the declarative-configuration scenarios run in the DEB targets).
 
-The upgrade scenarios install from a second local repository (`build/local-repo/{apt,rpm}-next`) that serves an injector built at `NEXT_VERSION` (defaults to `VERSION.1`) with a modified `default_env.conf`.
+The upgrade scenarios install from a second local repository (`build/local-repo/{apt,rpm}-next`) that serves an injector built at `NEXT_VERSION` (defaults to the injector's version pin followed by `.1`) with a modified `default_env.conf`.
 The modification is required because dpkg and rpm skip conffile-conflict handling entirely when the pristine contents are identical between versions.
 
-The vendor scenarios install from a third local repository (`build/local-repo/{apt,rpm}-vendor`) that serves the mock `acme-java-autoinstrumentation` package built by `packaging/tests/vendor/mkvendor`.
+The vendor scenarios install from a third local repository (`build/local-repo/{apt,rpm}-vendor`) that serves the mock `acme-java-autoinstrumentation` package, built with debbuild or rpmbuild from the OBS sources `packaging/tests/vendor/mkvendor` writes.
 The vendor repository is kept separate so the E2E suites never see two providers of the same virtual package.
 
 ## Priority order

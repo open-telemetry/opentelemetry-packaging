@@ -1,31 +1,22 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package builder creates OpenTelemetry DEB and RPM packages using nfpm.
+// Package builder describes the OpenTelemetry DEB and RPM packages and
+// prepares what builds them.
 //
 // Each component (injector, java, nodejs, dotnet, python, ruby, meta) is described as
 // a Component that carries the package metadata declaratively and knows how to
-// stage its payload. The Build function takes a Config, a format string ("deb"
-// or "rpm"), and a Component, and writes the package file to the output
-// directory.
-//
-// Package metadata is deliberately separated from payload staging: the metadata
-// alone drives the RPM spec generation (see spec.go), which must not download
-// any upstream artifact, while the payload staging is shared between the nfpm
-// packagers and the spec-based build (see stage.go).
+// stage its payload, as Contents (see package payload). WriteOBSSources stages the
+// payload into the source archive and spec the Open Build Service builds with
+// rpmbuild and debbuild (see obssources.go, obsspec.go, and stage.go). Those
+// specs are the only way the packages are built, on OBS and locally alike.
 package builder
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 
-	"github.com/goreleaser/nfpm/v2"
-	"github.com/goreleaser/nfpm/v2/files"
-
-	// Register packagers via init().
-	_ "github.com/goreleaser/nfpm/v2/deb"
-	_ "github.com/goreleaser/nfpm/v2/rpm"
+	"github.com/open-telemetry/opentelemetry-packaging/packaging/payload"
 )
 
 // Config holds build-wide settings.
@@ -38,26 +29,32 @@ type Config struct {
 	// RPM Version field, and makes the rpmbuild path sort it as a pre-release —
 	// below the unrevised version rather than above it.
 	//
-	// Empty leaves nfpm's defaults in place: no DEB revision, RPM Release 1.
+	// Empty means 1.
 	Release      string
 	Arch         string // Target architecture: amd64 or arm64
 	PackagingDir string // Absolute path to the packaging/ directory
-	OutputDir    string // Absolute path to the output directory
 	// ConfigCheckBinary is the path to a prebuilt otel-config-check binary
 	// for the target architecture, shipped inside the Python package. The
 	// builder only assembles packages; the binary is cross-compiled upfront
 	// (see the otel-config-check Makefile target).
 	ConfigCheckBinary string
 
-	// Vendor, Maintainer, License and Homepage set the package identity
+	// Maintainer, License, Homepage and Section set the package identity
 	// fields. Each falls back to the OpenTelemetry default when empty, so a
 	// vendor building its own components (see the vendor package recipe in
 	// docs/design/packages-meta-architecture.md) can brand them without
-	// reimplementing the packaging rules.
-	Vendor     string
+	// reimplementing the packaging rules. There is no Vendor field: the spec
+	// writes no Vendor tag, so that it does not override the one OBS stamps on
+	// every RPM it builds. RPMs built with plain rpmbuild, as the local and CI
+	// builds are, have no Vendor at all; a vendor that wants one sets it in
+	// the project configuration of the build service it uses.
 	Maintainer string
 	License    string
 	Homepage   string
+	// Section is the DEB archive section. It has no RPM counterpart, so it
+	// reaches the DEB package only, through the Group tag debbuild writes out
+	// as Section.
+	Section string
 
 	// NoticeFile is the NOTICE shipped in the documentation directory of the
 	// components that bundle third-party code. Empty resolves to the NOTICE
@@ -66,10 +63,10 @@ type Config struct {
 }
 
 // Package identity, with the repository's own values as the defaults.
-func (c Config) vendor() string     { return orDefault(c.Vendor, pkgVendor) }
 func (c Config) maintainer() string { return orDefault(c.Maintainer, pkgMaintainer) }
 func (c Config) license() string    { return orDefault(c.License, pkgLicense) }
 func (c Config) homepage() string   { return orDefault(c.Homepage, pkgHomepage) }
+func (c Config) section() string    { return orDefault(c.Section, pkgSection) }
 
 // noticeFile resolves the NOTICE path, defaulting to the file next to
 // PackagingDir.
@@ -115,8 +112,14 @@ type Component struct {
 	Name string
 	// PackageName is the name of the produced package.
 	PackageName string
-	// Description is used as the package description, and as the RPM summary.
+	// Description is the one-line summary: the first line of the DEB
+	// Description field, and the RPM Summary tag.
 	Description string
+	// LongDescription is the prose below the summary: the DEB extended
+	// description, and the RPM %description. It must not repeat the summary,
+	// which lintian reports as description-synopsis-is-duplicated. Empty
+	// leaves the package with the summary alone.
+	LongDescription string
 	// Noarch marks a package whose payload is architecture independent. It
 	// selects the "all" DEB architecture and the "noarch" RPM one.
 	Noarch    bool
@@ -135,61 +138,17 @@ type Component struct {
 // and a cleanup function that removes any staging directories, which the
 // caller must invoke once packaging completes. Naming the type lets code
 // outside this package declare and compose payload builders.
-type ContentsFunc func(cfg Config) (contents files.Contents, cleanup func(), err error)
+type ContentsFunc func(cfg Config) (contents Contents, cleanup func(), err error)
 
-// Arch returns the package architecture for the given format.
-func (c Component) Arch(cfg Config, format string) string {
-	if !c.Noarch {
-		return cfg.Arch
+// description returns what the spec's description section holds: the prose
+// below the summary, or the summary itself when a component has no prose.
+// debbuild has a Summary tag of its own, as rpm does, so neither format
+// repeats the summary in its extended description.
+func (c Component) description() string {
+	if c.LongDescription == "" {
+		return c.Description
 	}
-	if format == "rpm" {
-		return "noarch"
-	}
-	return "all"
-}
-
-// Info stages the component's payload and returns a complete nfpm.Info for it.
-// The returned cleanup function must be called once packaging completes.
-func (c Component) Info(cfg Config, format string) (*nfpm.Info, func(), error) {
-	contents, cleanup, err := c.ContentsFunc(cfg)
-	if err != nil {
-		return nil, cleanup, err
-	}
-
-	info := &nfpm.Info{
-		Name:        c.PackageName,
-		Version:     cfg.Version,
-		Release:     cfg.Release,
-		Arch:        c.Arch(cfg, format),
-		Platform:    "linux",
-		Description: c.Description,
-		Vendor:      cfg.vendor(),
-		Maintainer:  cfg.maintainer(),
-		License:     cfg.license(),
-		Homepage:    cfg.homepage(),
-		Overridables: nfpm.Overridables{
-			Contents:   contents,
-			Provides:   c.Relations.Provides,
-			Depends:    c.Relations.Depends,
-			Recommends: c.Relations.Recommends,
-			Suggests:   c.Relations.Suggests,
-			Conflicts:  c.Relations.Conflicts,
-			Replaces:   c.Relations.Replaces,
-			RPM: nfpm.RPM{
-				Summary: c.Description,
-			},
-		},
-	}
-
-	scriptsDir := filepath.Join(cfg.PackagingDir, "common", "scripts")
-	if c.PostInstall != "" {
-		info.Overridables.Scripts.PostInstall = filepath.Join(scriptsDir, c.PostInstall)
-	}
-	if c.PreRemove != "" {
-		info.Overridables.Scripts.PreRemove = filepath.Join(scriptsDir, c.PreRemove)
-	}
-
-	return info, cleanup, nil
+	return c.LongDescription
 }
 
 // ComponentByName returns the Component with the given name.
@@ -213,103 +172,44 @@ var AllComponents = []Component{
 	Meta,
 }
 
-// Build creates a single package file and returns its path.
-//
-// It writes nothing to stdout: progress reporting is the caller's business, and
-// the returned path is what a caller needs to report or to hand to a signing or
-// publishing step.
-func Build(cfg Config, format string, comp Component) (string, error) {
-	info, cleanup, err := comp.Info(cfg, format)
-	if cleanup != nil {
-		defer cleanup()
-	}
-	if err != nil {
-		return "", fmt.Errorf("building info for %s: %w", comp.Name, err)
-	}
-
-	packager, err := nfpm.Get(format)
-	if err != nil {
-		return "", fmt.Errorf("getting %s packager: %w", format, err)
-	}
-
-	outPath := filepath.Join(cfg.OutputDir, packager.ConventionalFileName(info))
-
-	f, err := os.Create(outPath)
-	if err != nil {
-		return "", fmt.Errorf("creating %s: %w", outPath, err)
-	}
-
-	if err := packager.Package(info, f); err != nil {
-		f.Close()
-		os.Remove(outPath)
-		return "", fmt.Errorf("packaging %s: %w", comp.Name, err)
-	}
-
-	if err := f.Close(); err != nil {
-		os.Remove(outPath)
-		return "", fmt.Errorf("closing %s: %w", outPath, err)
-	}
-
-	return outPath, nil
-}
-
 // Common package metadata.
 const (
-	pkgVendor     = "OpenTelemetry"
 	pkgMaintainer = "The OpenTelemetry Authors"
 	pkgLicense    = "Apache-2.0"
 	pkgHomepage   = "https://github.com/open-telemetry/opentelemetry-packaging"
+	// pkgSection is the DEB archive section, one of the values Debian Policy
+	// 2.4 defines. These packages are host-installed monitoring agents, which
+	// is what collectd and its kind are filed under. RPM has no equivalent:
+	// the Group tag it corresponds to was deprecated and carries no meaning.
+	pkgSection = "utils"
 )
 
-// The exported helpers below are the vocabulary for writing a ContentsFunc
-// outside this package. The unexported aliases keep the in-repo components
-// reading as before.
+// Contents and Content are the payload a ContentsFunc returns, described in
+// package payload. The aliases and the helpers below let code outside this
+// repository write a ContentsFunc against this package alone.
+type (
+	Contents = payload.Contents
+	Content  = payload.Content
+)
+
+// ConfigFile creates a Content entry for a configuration file.
+func ConfigFile(src, dst string) *Content { return payload.ConfigFile(src, dst) }
+
+// RegularFile creates a Content entry for a regular file.
+func RegularFile(src, dst string, mode os.FileMode) *Content {
+	return payload.RegularFile(src, dst, mode)
+}
+
+// Directory creates a Content entry for an empty directory.
+func Directory(dst string) *Content { return payload.Directory(dst) }
+
+// Tree creates a Content entry that includes an entire directory tree.
+func Tree(src, dst string) *Content { return payload.Tree(src, dst) }
+
+// The unexported aliases keep the in-repo components reading as before.
 var (
 	configFile  = ConfigFile
 	regularFile = RegularFile
 	directory   = Directory
 	tree        = Tree
 )
-
-// ConfigFile creates a Content entry for a config file (noreplace for RPM).
-func ConfigFile(src, dst string) *files.Content {
-	return &files.Content{
-		Source:      src,
-		Destination: dst,
-		Type:        "config|noreplace",
-		FileInfo: &files.ContentFileInfo{
-			Mode: 0o644,
-		},
-	}
-}
-
-// RegularFile creates a Content entry for a regular file.
-func RegularFile(src, dst string, mode os.FileMode) *files.Content {
-	return &files.Content{
-		Source:      src,
-		Destination: dst,
-		FileInfo: &files.ContentFileInfo{
-			Mode: mode,
-		},
-	}
-}
-
-// Directory creates a Content entry for an empty directory.
-func Directory(dst string) *files.Content {
-	return &files.Content{
-		Destination: dst,
-		Type:        "dir",
-		FileInfo: &files.ContentFileInfo{
-			Mode: 0o755,
-		},
-	}
-}
-
-// Tree creates a Content entry that includes an entire directory tree.
-func Tree(src, dst string) *files.Content {
-	return &files.Content{
-		Source:      src,
-		Destination: dst,
-		Type:        "tree",
-	}
-}

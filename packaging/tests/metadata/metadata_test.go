@@ -8,16 +8,22 @@
 package metadata_test
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/cavaliergopher/cpio"
 	"github.com/cavaliergopher/rpm"
+	"github.com/klauspost/compress/zstd"
 	"github.com/open-telemetry/opentelemetry-packaging/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/ulikunitz/xz"
 	"pault.ag/go/debian/deb"
 )
 
@@ -27,9 +33,10 @@ import (
 
 // packagesDir returns the directory the packages under test live in.
 //
-// It defaults to the nfpm build output. PACKAGES_DIR overrides it, so the same
-// assertions can run against the rpmbuild output — the COPR path — and catch
-// drift between the two producers.
+// PACKAGES_DIR names it: the debbuild or rpmbuild output of the OBS specs, as
+// the integration-test-deb-rebuild and integration-test-obs-rpm-rebuild targets
+// set it. There is no default, because no build writes packages anywhere else;
+// unset, the tests skip, which bare `go test ./packaging/tests/...` relies on.
 //
 // A relative override resolves against the repository root, not the working
 // directory: go test runs in the package directory, so filepath.Abs would look
@@ -38,7 +45,7 @@ func packagesDir(t *testing.T) string {
 	t.Helper()
 	dir := os.Getenv("PACKAGES_DIR")
 	if dir == "" {
-		return filepath.Join(testutil.RepoRoot(t), "build", "packages")
+		t.Skip("PACKAGES_DIR is not set; run make integration-test-deb-rebuild or make integration-test-obs-rpm-rebuild")
 	}
 	if filepath.IsAbs(dir) {
 		return dir
@@ -50,11 +57,6 @@ func packagesDir(t *testing.T) string {
 // it finds no packages, so a broken override reads as a pass, not a failure.
 func TestPackagesDir(t *testing.T) {
 	root := testutil.RepoRoot(t)
-
-	t.Run("defaults to the nfpm build output", func(t *testing.T) {
-		t.Setenv("PACKAGES_DIR", "")
-		assert.Equal(t, filepath.Join(root, "build", "packages"), packagesDir(t))
-	})
 
 	t.Run("resolves a relative override against the repository root", func(t *testing.T) {
 		t.Setenv("PACKAGES_DIR", "build/rebuild")
@@ -141,6 +143,37 @@ func debExtractFile(t *testing.T, path, target string) string {
 }
 
 // pathsContain checks if any path in the list contains the given substring.
+// assertPerInterpreterManifests checks that every bundled interpreter carries
+// the dependency manifest sitecustomize.py reads to detect version conflicts.
+//
+// The manifest is per interpreter because the wheels are: the bundle ships one
+// directory per supported CPython ABI tag, and sitecustomize.py reads the
+// manifest from the one matching the running interpreter. A manifest at the
+// bundle root would be read by nothing.
+func assertPerInterpreterManifests(t *testing.T, paths []string) {
+	t.Helper()
+
+	const bundle = "/usr/lib/opentelemetry/python/glibc/"
+	interpreters := map[string]bool{}
+	for _, p := range paths {
+		i := strings.Index(p, bundle)
+		if i < 0 {
+			continue
+		}
+		rest := strings.TrimPrefix(p[i:], bundle)
+		tag, _, found := strings.Cut(rest, "/")
+		if found && strings.HasPrefix(tag, "cp3") {
+			interpreters[tag] = true
+		}
+	}
+	require.NotEmpty(t, interpreters, "no bundled interpreter directory found under %s", bundle)
+
+	for tag := range interpreters {
+		assert.True(t, pathsContain(paths, bundle+tag+"/all-dependencies.txt"),
+			"interpreter %s should carry the all-dependencies.txt conflict manifest", tag)
+	}
+}
+
 func pathsContain(paths []string, substr string) bool {
 	for _, p := range paths {
 		if strings.Contains(p, substr) {
@@ -215,14 +248,14 @@ func hasRpmPackages(t *testing.T) bool {
 func skipIfNoDebPackages(t *testing.T) {
 	t.Helper()
 	if !hasDebPackages(t) {
-		t.Skipf("no .deb packages found in %s — run 'make deb-packages' first, or set PACKAGES_DIR", packagesDir(t))
+		t.Skipf("no .deb packages found in %s — run 'make integration-test-deb-rebuild', or point PACKAGES_DIR at a directory of .deb packages", packagesDir(t))
 	}
 }
 
 func skipIfNoRpmPackages(t *testing.T) {
 	t.Helper()
 	if !hasRpmPackages(t) {
-		t.Skipf("no .rpm packages found in %s — run 'make rpm-packages' first, or set PACKAGES_DIR", packagesDir(t))
+		t.Skipf("no .rpm packages found in %s — run 'make integration-test-obs-rpm-rebuild', or point PACKAGES_DIR at a directory of .rpm packages", packagesDir(t))
 	}
 }
 
@@ -352,8 +385,7 @@ func TestDebPythonContents(t *testing.T) {
 
 	assert.True(t, pathsContain(paths, "/usr/lib/opentelemetry/python/glibc/sitecustomize.py"),
 		"should contain sitecustomize.py under the glibc/ prefix")
-	assert.True(t, pathsContain(paths, "/usr/lib/opentelemetry/python/glibc/all-dependencies.txt"),
-		"should contain the all-dependencies.txt conflict manifest")
+	assertPerInterpreterManifests(t, paths)
 	assert.True(t, pathsContain(paths, "/usr/lib/opentelemetry/python/otel-config-check"),
 		"should contain the otel-config-check validator")
 	assert.True(t, pathsContain(paths, "/etc/opentelemetry/injector/conf.d/python.conf"),
@@ -382,6 +414,114 @@ func TestDebRubyContents(t *testing.T) {
 	assert.True(t, pathsContain(paths, "/usr/lib/opentelemetry/ruby/glibc/gems/opentelemetry-auto-instrumentation-"))
 	assert.True(t, pathsContain(paths, "/usr/lib/opentelemetry/ruby/glibc/gems/google-protobuf-"))
 	assert.True(t, pathsContain(paths, "/etc/opentelemetry/injector/conf.d/ruby.conf"))
+	assert.True(t, pathsContain(paths, "/etc/opentelemetry/ruby/otel-config.yaml"))
+	assert.True(t, pathsContain(paths, "/lib/opentelemetry/auto_instrumentation/version.rb"))
+}
+
+// Nothing a package ships may be writable by anyone but its owner.
+//
+// This is the assertion the debbuild path most needs, and the one its specs
+// work hardest for. Package managers build under a umask the packager does not
+// choose, 002 on the Open Build Service, and debbuild creates the package's
+// directories and recompresses its man pages itself, under that umask. The
+// specs override %__mkdir_p and %__gzip to force 022, which are macros
+// internal to debbuild: an upstream release that renamed either would leave
+// every assertion on the generated spec passing, and ship directories the
+// group can write to. Only a built package shows it.
+func TestDebPackagesAreNotGroupWritable(t *testing.T) {
+	skipIfNoDebPackages(t)
+
+	matches, err := filepath.Glob(filepath.Join(packagesDir(t), "*.deb"))
+	require.NoError(t, err)
+	require.NotEmpty(t, matches)
+
+	for _, pkg := range matches {
+		t.Run(filepath.Base(pkg), func(t *testing.T) {
+			d, closer, err := deb.LoadFile(pkg)
+			require.NoError(t, err)
+			defer closer()
+
+			entries := 0
+			for {
+				hdr, err := d.Data.Next()
+				if err == io.EOF {
+					break
+				}
+				require.NoError(t, err)
+				entries++
+
+				// Symlink modes are not meaningful: dpkg recreates them from
+				// the target, and tar records them inconsistently.
+				if hdr.Typeflag == tar.TypeSymlink {
+					continue
+				}
+				// The archive root stands for "/", which dpkg owns and never
+				// chmods from a package: installing one that carries "./" at
+				// 0775 leaves "/" at 0755. debbuild creates the directory the
+				// package is built from with Perl's mkdir, outside the mkdir
+				// macro the specs override, so under the umask the Open Build
+				// Service runs with it is group-writable and nothing in a spec
+				// can reach it. It is the one entry here that is inert.
+				if path.Clean(hdr.Name) == "." {
+					continue
+				}
+				assert.Zero(t, hdr.FileInfo().Mode().Perm()&0o022,
+					"%s is writable beyond its owner (mode %04o)", hdr.Name, hdr.FileInfo().Mode().Perm())
+			}
+			require.NotZero(t, entries, "package has no data entries")
+		})
+	}
+}
+
+// configDir is where the packages ship the files administrators edit.
+const configDir = "/etc/opentelemetry/"
+
+// assertEndsWithNewline fails unless a non-empty config file ends with "\n".
+//
+// The README has administrators append settings with `tee -a`. Without a final
+// newline, the first appended line is glued onto the file's last line, which
+// is a comment, and the setting is silently ignored (issue #204).
+func assertEndsWithNewline(t *testing.T, name string, data []byte) {
+	t.Helper()
+	if len(data) == 0 {
+		return
+	}
+	assert.True(t, data[len(data)-1] == '\n',
+		"%s does not end with a newline, so a line appended to it joins its last line", name)
+}
+
+// Every config file must end with a newline, so appending to it starts a new
+// line.
+func TestDebConfigFilesEndWithNewline(t *testing.T) {
+	skipIfNoDebPackages(t)
+
+	matches, err := filepath.Glob(filepath.Join(packagesDir(t), "*.deb"))
+	require.NoError(t, err)
+	require.NotEmpty(t, matches)
+
+	checked := 0
+	for _, pkg := range matches {
+		d, closer, err := deb.LoadFile(pkg)
+		require.NoError(t, err)
+
+		for {
+			hdr, err := d.Data.Next()
+			if err == io.EOF {
+				break
+			}
+			require.NoError(t, err)
+			name := "/" + strings.TrimPrefix(path.Clean(hdr.Name), "/")
+			if hdr.Typeflag != tar.TypeReg || !strings.HasPrefix(name, configDir) {
+				continue
+			}
+			data, err := io.ReadAll(d.Data)
+			require.NoError(t, err)
+			assertEndsWithNewline(t, filepath.Base(pkg)+":"+name, data)
+			checked++
+		}
+		closer()
+	}
+	require.NotZero(t, checked, "no config files found under %s", configDir)
 }
 
 func TestDebMetapackageMetadata(t *testing.T) {
@@ -670,7 +810,7 @@ func TestRpmPythonContents(t *testing.T) {
 	names := rpmFileNames(p)
 
 	assert.True(t, pathsContain(names, "/usr/lib/opentelemetry/python/glibc/sitecustomize.py"))
-	assert.True(t, pathsContain(names, "/usr/lib/opentelemetry/python/glibc/all-dependencies.txt"))
+	assertPerInterpreterManifests(t, names)
 	assert.True(t, pathsContain(names, "/usr/lib/opentelemetry/python/otel-config-check"))
 	assert.True(t, pathsContain(names, "/etc/opentelemetry/injector/conf.d/python.conf"))
 }
@@ -696,6 +836,8 @@ func TestRpmRubyContents(t *testing.T) {
 	assert.True(t, pathsContain(names, "/usr/lib/opentelemetry/ruby/glibc/gems/opentelemetry-auto-instrumentation-"))
 	assert.True(t, pathsContain(names, "/usr/lib/opentelemetry/ruby/glibc/gems/google-protobuf-"))
 	assert.True(t, pathsContain(names, "/etc/opentelemetry/injector/conf.d/ruby.conf"))
+	assert.True(t, pathsContain(names, "/etc/opentelemetry/ruby/otel-config.yaml"))
+	assert.True(t, pathsContain(names, "/lib/opentelemetry/auto_instrumentation/version.rb"))
 }
 
 func TestRpmMetapackageMetadata(t *testing.T) {
@@ -789,6 +931,70 @@ func TestRpmMetapackageRecommendsLanguagePackages(t *testing.T) {
 	assert.True(t, rpmDepsContain(p.Recommends(), "opentelemetry-dotnet-autoinstrumentation1"))
 	assert.True(t, rpmDepsContain(p.Recommends(), "opentelemetry-python-autoinstrumentation1"))
 	assert.True(t, rpmDepsContain(p.Recommends(), "opentelemetry-ruby-autoinstrumentation1"))
+}
+
+// rpmPayloadReader opens the decompressed cpio payload of an RPM. rpmbuild
+// writes xz or zstd depending on the distribution, and gzip where a build
+// configures it.
+func rpmPayloadReader(t *testing.T, path string) *cpio.Reader {
+	t.Helper()
+	f, err := os.Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { f.Close() })
+
+	p, err := rpm.Read(f)
+	require.NoError(t, err)
+	require.Equal(t, "cpio", p.PayloadFormat())
+
+	var r io.Reader
+	switch c := p.PayloadCompression(); c {
+	case "gzip":
+		gz, err := gzip.NewReader(f)
+		require.NoError(t, err)
+		r = gz
+	case "xz":
+		r, err = xz.NewReader(f)
+		require.NoError(t, err)
+	case "zstd":
+		zr, err := zstd.NewReader(f)
+		require.NoError(t, err)
+		t.Cleanup(zr.Close)
+		r = zr
+	default:
+		t.Fatalf("%s: unsupported payload compression %q", path, c)
+	}
+	return cpio.NewReader(r)
+}
+
+// Every config file must end with a newline, so appending to it starts a new
+// line.
+func TestRpmConfigFilesEndWithNewline(t *testing.T) {
+	skipIfNoRpmPackages(t)
+
+	matches, err := filepath.Glob(filepath.Join(packagesDir(t), "*.rpm"))
+	require.NoError(t, err)
+	require.NotEmpty(t, matches)
+
+	checked := 0
+	for _, pkg := range matches {
+		r := rpmPayloadReader(t, pkg)
+		for {
+			hdr, err := r.Next()
+			if err == io.EOF {
+				break
+			}
+			require.NoError(t, err)
+			name := "/" + strings.TrimPrefix(path.Clean(hdr.Name), "/")
+			if !hdr.Mode.IsRegular() || !strings.HasPrefix(name, configDir) {
+				continue
+			}
+			data, err := io.ReadAll(r)
+			require.NoError(t, err)
+			assertEndsWithNewline(t, filepath.Base(pkg)+":"+name, data)
+			checked++
+		}
+	}
+	require.NotZero(t, checked, "no config files found under %s", configDir)
 }
 
 // --------------------------------------------------------------------------

@@ -7,6 +7,7 @@ FROM ${BASE_IMAGE}
 COPY build/local-repo/apt /local-repo
 RUN echo 'deb [trusted=yes] file:///local-repo stable main' > /etc/apt/sources.list.d/opentelemetry-local.list \
     && apt-get update \
+    && (command -v ruby || apt-get install -y ruby) \
     && apt-get install -y opentelemetry-injector opentelemetry-ruby-autoinstrumentation \
     && rm -rf /var/lib/apt/lists/*
 

@@ -24,10 +24,12 @@ otlp_proto_grpc = "opentelemetry.exporter.otlp.proto.grpc.trace_exporter:OTLPSpa
 otlp_proto_grpc = "opentelemetry.exporter.otlp.proto.grpc.metric_exporter:OTLPMetricExporter"
 
 [project.entry-points.opentelemetry_logs_exporter]
-otlp_proto_grpc = "opentelemetry.exporter.otlp.proto.grpc._log_exporter:OTLPLogExporter"
+otlp_proto_grpc = "opentelemetry.exporter.otlp.proto.grpc.log_exporter:OTLPLogExporter"
 
 [dependency-groups]
 dev = [
+    "opentelemetry-exporter-otlp-proto-grpc == 1.43.0",
+    "hpack>=4.0",
     "pytest>=7.0",
 ]
 

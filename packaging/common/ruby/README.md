@@ -1,17 +1,16 @@
-# OpenTelemetry Ruby Auto-Instrumentation
+# OpenTelemetry Ruby auto-instrumentation
 
-This package installs the upstream OpenTelemetry Ruby auto-instrumentation
-distribution as a pinned gem closure under `/usr/lib/opentelemetry/ruby/glibc`.
+The injector loads the Ruby agent through `RUBYOPT` and points `OTEL_RUBY_ADDITIONAL_GEM_PATH` at `/usr/lib/opentelemetry/ruby/glibc`.
+The package supports CRuby 3.3, 3.4, and 4.0 on glibc.
+Other interpreters skip instrumentation before loading Bundler or the native protobuf extension.
 
-The injector uses `ruby_auto_instrumentation_agent_path_prefix` to set
-`RUBYOPT` and `OTEL_RUBY_ADDITIONAL_GEM_PATH` for Ruby processes.
+The agent installs instrumentations when the application calls `Bundler.require`.
+For a Bundler application that does not call it, set `OTEL_RUBY_REQUIRE_BUNDLER=true` and point `BUNDLE_GEMFILE` at the application's Gemfile.
+The application does not need to declare any OpenTelemetry gems.
 
-The upstream distribution requires Ruby 3.3 or newer. The native
-`google-protobuf` gem is selected for the target package architecture.
+By default, the upstream agent configures the SDK from environment variables.
+To use the packaged reference configuration, set `OTEL_CONFIG_FILE=/etc/opentelemetry/ruby/otel-config.yaml` for the application.
+The file uses the Ruby SDK's experimental declarative configuration support and interpolates the OTLP endpoint, headers, service name, and resource attributes.
 
-The exact shipped dependency closure is available at
-`/usr/share/doc/opentelemetry-ruby-autoinstrumentation/Gemfile.lock`.
-
-Ruby auto-instrumentation does not currently consume the OpenTelemetry
-file-based declarative configuration, so this package does not ship an
-`otel-config.yaml`.
+The package installs the dependency versions and checksums in `/usr/share/doc/opentelemetry-ruby-autoinstrumentation/Gemfile.lock`.
+Only the native protobuf gem for the installed architecture is included.

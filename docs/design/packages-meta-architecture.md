@@ -17,7 +17,7 @@ The SIG's [design principles](https://github.com/open-telemetry/community/blob/m
 
 > Enable vendor packages to provide alternatives to upstream offerings
 
-A vendor (e.g., a commercial observability provider or a Linux distribution) should be able to ship their own Java, Node.js, .NET, or Python auto-instrumentation package that cleanly replaces the upstream equivalent.
+A vendor (e.g., a commercial observability provider or a Linux distribution) should be able to ship their own Java, Node.js, .NET, Python, or Ruby auto-instrumentation package that cleanly replaces the upstream equivalent.
 Users who installed everything through the `opentelemetry` metapackage should be able to swap a single language package without breaking their system.
 
 This document describes all packages in the first version of the system packages, with the changes needed to support vendor overrides.
@@ -28,7 +28,8 @@ This document describes all packages in the first version of the system packages
 
 ## Packages overview
 
-The suite ships seven packages, each available as both DEB and RPM.
+The suite includes 7 packages built around the injector, each available as both DEB and RPM.
+The 8th package, `opentelemetry-jmx-scraper`, is [independent](#independent-packages).
 
 | Package | Description | Architecture |
 |---------|-------------|-------------|
@@ -39,6 +40,7 @@ The suite ships seven packages, each available as both DEB and RPM.
 | `opentelemetry-python-autoinstrumentation` | OpenTelemetry Python auto-instrumentation | Per-arch (`amd64`, `arm64`) |
 | `opentelemetry-ruby-autoinstrumentation` | OpenTelemetry Ruby auto-instrumentation | Per-arch (`amd64`, `arm64`) |
 | `opentelemetry` | Metapackage that pulls in the injector and all language packages | `all` / `noarch` |
+| `opentelemetry-jmx-scraper` | Standalone OpenTelemetry JMX metrics scraper (independent of the metapackage) | `all` / `noarch` |
 
 ### Dependency graph
 
@@ -64,6 +66,10 @@ opentelemetry-nodejs-autoinstrumentation
 
 opentelemetry-dotnet-autoinstrumentation
 ├── Provides: opentelemetry-dotnet-autoinstrumentation1
+└── Suggests: opentelemetry-injector1
+
+opentelemetry-python-autoinstrumentation
+├── Provides: opentelemetry-python-autoinstrumentation1
 └── Suggests: opentelemetry-injector1
 
 opentelemetry-ruby-autoinstrumentation
@@ -130,8 +136,13 @@ All paths follow the [Filesystem Hierarchy Standard](https://refspecs.linuxfound
 │   └── otel-config.yaml
 ├── dotnet/
 │   └── otel-config.yaml
-└── python/
-    └── otel-config.yaml
+├── python/
+│   └── otel-config.yaml
+├── ruby/
+│   └── otel-config.yaml
+└── jmx-scraper/
+    ├── config.properties
+    └── jmx-scraper.env
 
 /usr/share/man/
 └── man8/
@@ -149,7 +160,19 @@ All paths follow the [Filesystem Hierarchy Standard](https://refspecs.linuxfound
 ├── opentelemetry-dotnet-autoinstrumentation/
 ├── opentelemetry-python-autoinstrumentation/
 ├── opentelemetry-ruby-autoinstrumentation/
-└── opentelemetry/
+├── opentelemetry/
+└── opentelemetry-jmx-scraper/
+```
+
+`opentelemetry-jmx-scraper` is not part of the `/usr/lib/opentelemetry/` tree above; its JAR and systemd unit install under their own paths, shown below.
+Its configuration file does sit under the shared `/etc/opentelemetry/` tree (`jmx-scraper/`, shown above) — see [Independent packages](#independent-packages) for why that does not make it part of the injector's dependency graph.
+
+```
+/usr/lib/opentelemetry-jmx-scraper/
+└── opentelemetry-jmx-scraper.jar
+
+/usr/lib/systemd/system/
+└── opentelemetry-jmx-scraper.service
 ```
 
 ## Package definitions
@@ -253,7 +276,7 @@ The modules are part of the system package; no files are downloaded at package i
 |-------|-----|-----|
 | Architecture | `all` | `noarch` |
 | Provides | `opentelemetry-nodejs-autoinstrumentation1` | `opentelemetry-nodejs-autoinstrumentation1` |
-| Suggests | `opentelemetry-injector1`, `nodejs (>= 18)` | `opentelemetry-injector1` |
+| Suggests | `opentelemetry-injector1` | `opentelemetry-injector1` |
 | Config files | `/etc/opentelemetry/nodejs` | `/etc/opentelemetry/nodejs` |
 
 ### `opentelemetry-dotnet-autoinstrumentation`
@@ -267,7 +290,7 @@ The binaries are part of the system package; no files are downloaded at package 
 | Path | Description |
 |------|-------------|
 | `/usr/lib/opentelemetry/dotnet/glibc/…` | Managed assemblies and native profiler library (glibc) |
-| `/etc/opentelemetry/injector/conf.d/dotnet.conf` | Drop-in: `dotnet_auto_instrumentation_agent_path_prefix=/usr/lib/opentelemetry/dotnet` |
+| `/etc/opentelemetry/injector/conf.d/dotnet.conf` | Drop-in: `dotnet_auto_instrumentation_agent_path_prefix=/usr/lib/opentelemetry/dotnet`, `dotnet_auto_instrumentation_minimum_dotnet_major_version=10` |
 | `/etc/opentelemetry/dotnet/otel-config.yaml` | Declarative configuration file (.NET-specific reference) |
 | `/usr/share/man/man8/opentelemetry-dotnet.8.gz` | Man page |
 | `/usr/share/doc/opentelemetry-dotnet-autoinstrumentation/` | Documentation and copyright |
@@ -283,15 +306,20 @@ The binaries are part of the system package; no files are downloaded at package 
 
 ### `opentelemetry-python-autoinstrumentation`
 
-The package build installs the Python auto-instrumentation packages pinned in `packaging/common/python/requirements.txt` with `pip` (manylinux wheels for a fixed target architecture and Python version), plus the vendored pyproto exporter chain, and packages the resulting tree.
+The package build installs the Python auto-instrumentation distributions pinned in `packaging/common/python/requirements.txt` with `pip` (manylinux wheels for a fixed target architecture), plus the vendored pyproto exporter chain, and packages the resulting tree.
 The bundle installs under a `glibc/` subdirectory, following the same `<prefix>/<libc>` resolution scheme as .NET; the injector prepends the resolved directory to `PYTHONPATH`.
 The packages are part of the system package; no files are downloaded at package installation time or afterwards.
+
+Some of those distributions, and some of the distributions they depend on, contain compiled extensions, which CPython only imports when they are built for the interpreter that is running.
+The build therefore runs `pip download` once per supported interpreter, installs every wheel common to all of those runs once under `glibc/`, and installs every wheel specific to a single interpreter under `glibc/cp3<minor>/`.
+When `sitecustomize.py` is executed it inserts the `cp3<minor>` directory matching the current interpreter into `sys.path`, so a declarative configuration file can be validated on any supported interpreter.
 
 #### Contents
 
 | Path | Description |
 |------|-------------|
-| `/usr/lib/opentelemetry/python/glibc/…` | Bundled wheels, `sitecustomize.py`, and `all-dependencies.txt` |
+| `/usr/lib/opentelemetry/python/glibc/…` | `sitecustomize.py` and the wheels shared by every supported interpreter |
+| `/usr/lib/opentelemetry/python/glibc/cp3<minor>/…` | The wheels and `all-dependencies.txt` for one supported interpreter |
 | `/usr/lib/opentelemetry/python/otel-config-check` | Declarative configuration validator invoked by `sitecustomize.py` |
 | `/etc/opentelemetry/injector/conf.d/python.conf` | Drop-in: `python_auto_instrumentation_agent_path_prefix=/usr/lib/opentelemetry/python` |
 | `/etc/opentelemetry/python/otel-config.yaml` | Declarative configuration file (Python-specific reference) |
@@ -309,9 +337,13 @@ The packages are part of the system package; no files are downloaded at package 
 
 ### `opentelemetry-ruby-autoinstrumentation`
 
-The package build reads the exact dependency closure pinned in `packaging/common/ruby/Gemfile.lock`, downloads the corresponding gems from RubyGems, verifies each artifact against the SHA-256 digest published by the registry, and extracts the bundle without requiring Ruby on the build host.
+The package build reads the exact dependency closure pinned in `packaging/common/ruby/Gemfile.lock`, downloads the corresponding gems from RubyGems, verifies each artifact against the SHA-256 digest in the lockfile, and extracts the bundle without requiring Ruby on the build host.
 The native `google-protobuf` gem is selected for the target Linux architecture, so an amd64 build never packages an arm64 binary, and vice versa.
-The bundle installs under a `glibc/` subdirectory because the injector resolves Ruby agent paths using the same `<prefix>/<libc>` contract as .NET and Python.
+The injector sets `RUBYOPT` to load a wrapper under `glibc/` and sets `OTEL_RUBY_ADDITIONAL_GEM_PATH` to that directory.
+
+The wrapper checks the minimum Ruby version and the availability of the matching protobuf extension before loading Bundler.
+By default it loads the upstream entry point from the gem's own `lib/` directory so that relative imports resolve.
+With `OTEL_CONFIG_FILE` set, it uses `opentelemetry-config` to install the providers and activates instrumentations after `Bundler.require` loads the application's libraries.
 
 #### Contents
 
@@ -320,8 +352,9 @@ The bundle installs under a `glibc/` subdirectory because the injector resolves 
 | `/usr/lib/opentelemetry/ruby/glibc/opentelemetry-auto-instrumentation.rb` | Fixed entry point required through `RUBYOPT` |
 | `/usr/lib/opentelemetry/ruby/glibc/gems/…` | Pinned OpenTelemetry Ruby dependency closure and target-architecture protobuf runtime |
 | `/etc/opentelemetry/injector/conf.d/ruby.conf` | Drop-in: `ruby_auto_instrumentation_agent_path_prefix=/usr/lib/opentelemetry/ruby` |
+| `/etc/opentelemetry/ruby/otel-config.yaml` | Ruby declarative configuration reference |
 | `/usr/share/man/man8/opentelemetry-ruby.8.gz` | Man page |
-| `/usr/share/doc/opentelemetry-ruby-autoinstrumentation/Gemfile.lock` | Exact shipped dependency closure |
+| `/usr/share/doc/opentelemetry-ruby-autoinstrumentation/Gemfile.lock` | Locked versions and SHA-256 checksums for both architectures |
 
 #### Package metadata
 
@@ -330,7 +363,7 @@ The bundle installs under a `glibc/` subdirectory because the injector resolves 
 | Architecture | `amd64` or `arm64` | `x86_64` or `aarch64` |
 | Provides | `opentelemetry-ruby-autoinstrumentation1` | `opentelemetry-ruby-autoinstrumentation1` |
 | Suggests | `opentelemetry-injector1` | `opentelemetry-injector1` |
-| Config files | `/etc/opentelemetry/injector/conf.d/ruby.conf` | `/etc/opentelemetry/injector/conf.d/ruby.conf` |
+| Config files | `/etc/opentelemetry/ruby` | `/etc/opentelemetry/ruby` |
 
 ### `opentelemetry`
 
@@ -361,6 +394,91 @@ If `Depends` were used instead, removing any single language package would force
 
 See [Injector interface versioning](#injector-interface-versioning) for the upgrade scenario.
 
+### `opentelemetry-jmx-scraper`
+
+The package build fetches the pre-built upstream [OpenTelemetry JMX scraper](https://github.com/open-telemetry/opentelemetry-java-contrib/tree/main/jmx-scraper) JAR and packages it, following the same build-time download model as `opentelemetry-java-autoinstrumentation`.
+The JAR file is part of the system package; no files are downloaded at package installation time or afterwards.
+
+Unlike the other packages in this document, the JMX scraper is not an auto-instrumentation agent activated by the injector.
+It runs as its own long-lived process, managed by systemd, that connects to a JMX endpoint (local or remote) and exports metrics via OTLP.
+See [Independent packages](#independent-packages) for why it has no relationship to the injector, the metapackage, or the other language packages.
+
+#### Contents
+
+| Path | Description |
+|------|-------------|
+| `/usr/lib/opentelemetry-jmx-scraper/opentelemetry-jmx-scraper.jar` | JMX scraper JAR |
+| `/etc/opentelemetry/jmx-scraper/config.properties` | Scraper configuration (JMX endpoint, OTLP exporter settings, metric definitions) |
+| `/etc/opentelemetry/jmx-scraper/jmx-scraper.env` | Environment overrides read by the systemd unit before it starts the JVM (`PATH`, `JMX_SCRAPER_CONFIG`) |
+| `/usr/lib/systemd/system/opentelemetry-jmx-scraper.service` | systemd unit that runs the scraper |
+| `/usr/share/man/man8/opentelemetry-jmx-scraper.8.gz` | Man page |
+| `/usr/share/doc/opentelemetry-jmx-scraper/` | Documentation and copyright |
+
+#### Package metadata
+
+| Field | DEB | RPM |
+|-------|-----|-----|
+| Architecture | `all` | `noarch` |
+| Suggests | `default-jre \| java8-runtime` | `java-headless` |
+| Config files | `/etc/opentelemetry/jmx-scraper/config.properties`, `/etc/opentelemetry/jmx-scraper/jmx-scraper.env` | Same |
+| Post-install | `systemctl daemon-reload` (unit not enabled by default) | Same |
+| Pre-uninstall | `systemctl disable --now opentelemetry-jmx-scraper.service` if active | Same |
+
+#### Overriding the Java binary and the config file path
+
+`/usr/lib/jvm/default-java` is specific to Debian-based systems, so the unit must not use it as a default `JAVA_HOME` on RPM-based systems.
+The systemd unit finds `java` on `PATH` and supplies a default config path:
+
+```ini
+Environment=JMX_SCRAPER_CONFIG=/etc/opentelemetry/jmx-scraper/config.properties
+EnvironmentFile=-/etc/opentelemetry/jmx-scraper/jmx-scraper.env
+ExecStart=/usr/bin/env java -jar /usr/lib/opentelemetry-jmx-scraper/opentelemetry-jmx-scraper.jar -config ${JMX_SCRAPER_CONFIG}
+```
+
+`/usr/bin/env` resolves `java` using the unit's `PATH`, including any distribution-managed Java alternative.
+The [systemd environment file](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#EnvironmentFile=) overrides the unit's `Environment=` default when it sets the same variable.
+
+`jmx-scraper.env` ships with the config path set to its default:
+
+```sh
+JMX_SCRAPER_CONFIG=/etc/opentelemetry/jmx-scraper/config.properties
+```
+
+The leading `-` makes the environment file optional; the unit still uses its default config path if that file is removed.
+To use a config file elsewhere, a user edits `jmx-scraper.env` and restarts the service.
+To select a different JVM, a user sets `PATH=/opt/myjdk/bin:/usr/bin:/bin` in that file before restarting the service.
+Both config files are `%config(noreplace)`, so package upgrades preserve these overrides.
+
+The Java runtime is a soft dependency: a suitable JRE/JDK can already be present on the host through a distribution package, a version manager (e.g., SDKMAN!), or a manually installed JDK, and a hard `Depends` would conflict with whichever one is already providing `java`.
+`apt`/`dnf` still surface the suggestion so users without a JVM know what to install, but package installation and removal never blocks on it.
+
+The package installs the unit without starting or enabling it, and `config.properties` ships without a JMX target.
+The user must set the endpoint, port, and credentials if required, then run `systemctl enable --now opentelemetry-jmx-scraper.service`.
+Until then, the host does not claim to be scraping a JVM just because the package is installed.
+
+Automatic discovery of local JVMs started with `-Dcom.sun.management.jmxremote` cannot identify remote targets or determine their credentials.
+An interactive installation prompt also cannot configure unattended installs, and would introduce a second configuration path alongside `config.properties`.
+These options can be considered separately; this package requires an explicit target and service activation.
+
+## Independent packages
+
+`opentelemetry-jmx-scraper` is deliberately kept outside the dependency graph described in [Dependency graph](#dependency-graph).
+It has:
+
+- **No `Provides` virtual package.** It is not a swappable alternative — there is no injector-mediated contract for it to implement, so there is no interface generation to version.
+- **No relationship to `opentelemetry-injector`.** The injector activates in-process language agents via `/etc/ld.so.preload`; the JMX scraper is an out-of-process metrics collector that polls a JMX endpoint over the network or a local socket. The two mechanisms do not interact.
+- **No relationship to `opentelemetry-java-autoinstrumentation`.**
+  The Java agent observes a JVM from inside, so installing the scraper is not required to monitor a JVM that already uses the agent.
+  The scraper collects metrics through JMX from a local or remote JVM without requiring an agent in that JVM.
+  Both may be useful on the same host when the desired JMX metrics are not available from the agent; neither package requires the other.
+- **No entry in the `opentelemetry` metapackage's `Recommends`.** Installing `opentelemetry` (or any language package) never pulls in the JMX scraper, and installing the JMX scraper never pulls in the injector or any language package.
+- **Its own install prefix, but a config path under the shared config tree.** The JAR and systemd unit live under `/usr/lib/opentelemetry-jmx-scraper/`, not a subdirectory of `/usr/lib/opentelemetry/`, since it is not one of the injector-activated agents.
+  Its configuration file lives at `/etc/opentelemetry/jmx-scraper/config.properties`, alongside the other components' config directories, purely because `/etc/opentelemetry/` is the recognizable, documented location for this project's configuration — not because the scraper participates in the injector's `conf.d/` mechanism or any vendor-override contract.
+  Either way, its files remain disjoint from every other package's paths (see [File ownership boundaries](#file-ownership-boundaries)).
+
+This reflects a real difference in what the package does: the JMX scraper monitors JVMs (application servers, message brokers, databases exposing JMX) whether or not they are instrumented by `opentelemetry-java-autoinstrumentation`, and it is commonly deployed on hosts that run no other package from this suite at all (e.g., a host that only runs a JMX-exposing off-the-shelf JVM application).
+Folding it into the metapackage's dependency graph would incorrectly imply it is part of the auto-instrumentation contract, and would pull a systemd-managed background service onto every host that just wants language auto-instrumentation.
+
 ## Configuration system
 
 ### Hierarchy
@@ -380,14 +498,14 @@ See [Injector interface versioning](#injector-interface-versioning) for the upgr
 | `jvm_auto_instrumentation_agent_path` | `conf.d/java.conf` | Absolute path to the Java agent JAR |
 | `nodejs_auto_instrumentation_agent_path` | `conf.d/nodejs.conf` | Absolute path to the Node.js agent entry point |
 | `dotnet_auto_instrumentation_agent_path_prefix` | `conf.d/dotnet.conf` | Directory prefix for the .NET agent (injector appends `glibc/` or `musl/`) |
+| `dotnet_auto_instrumentation_minimum_dotnet_major_version` | `conf.d/dotnet.conf` | Oldest .NET major version the injector instruments; applications whose `runtimeconfig.json` targets an older version are skipped |
 | `python_auto_instrumentation_agent_path_prefix` | `conf.d/python.conf` | Path prefix for the Python agent (the injector resolves the `glibc/` subdirectory and prepends it to `PYTHONPATH`) |
 | `ruby_auto_instrumentation_agent_path_prefix` | `conf.d/ruby.conf` | Path prefix for the Ruby bundle (the injector resolves `glibc/`, sets `RUBYOPT` to the fixed entry point, and sets `OTEL_RUBY_ADDITIONAL_GEM_PATH`) |
 | `all_auto_instrumentation_agents_env_path` | `injector.conf` | Path to the default environment variables file |
 
 ### Declarative configuration
 
-Language packages that support OpenTelemetry file-based configuration ship their own declarative configuration file: the package installs its language-specific source `packaging/common/<language>/otel-config.yaml` as `/etc/opentelemetry/<language>/otel-config.yaml`.
-Ruby is currently the exception because the upstream Ruby auto-instrumentation distribution does not consume `OTEL_CONFIG_FILE`.
+Each language package ships its own declarative configuration file: the package installs its language-specific source `packaging/common/<language>/otel-config.yaml` as `/etc/opentelemetry/<language>/otel-config.yaml`.
 The [declarative configuration](https://opentelemetry.io/docs/languages/sdk-configuration/declarative-configuration/) schema is portable across languages, but each file carries only the sections and language-specific guidance relevant to its SDK — the `.NET` file, for example, lists the `instrumentation/development` section that `.NET` requires and the others omit.
 The per-language install paths keep each file owned by its package, preserving the [file ownership boundaries](#file-ownership-boundaries) that vendor overrides rely on.
 
@@ -440,8 +558,9 @@ This is critical for `Conflicts`/`Replaces` to work correctly.
 | `opentelemetry-nodejs-autoinstrumentation` | `/usr/lib/opentelemetry/nodejs/`, `/etc/opentelemetry/injector/conf.d/nodejs.conf`, `/etc/opentelemetry/nodejs/` |
 | `opentelemetry-dotnet-autoinstrumentation` | `/usr/lib/opentelemetry/dotnet/`, `/etc/opentelemetry/injector/conf.d/dotnet.conf`, `/etc/opentelemetry/dotnet/` |
 | `opentelemetry-python-autoinstrumentation` | `/usr/lib/opentelemetry/python/`, `/etc/opentelemetry/injector/conf.d/python.conf`, `/etc/opentelemetry/python/` |
-| `opentelemetry-ruby-autoinstrumentation` | `/usr/lib/opentelemetry/ruby/`, `/etc/opentelemetry/injector/conf.d/ruby.conf` |
+| `opentelemetry-ruby-autoinstrumentation` | `/usr/lib/opentelemetry/ruby/`, `/etc/opentelemetry/injector/conf.d/ruby.conf`, `/etc/opentelemetry/ruby/` |
 | `opentelemetry` | `/usr/share/doc/opentelemetry/` |
+| `opentelemetry-jmx-scraper` | `/usr/lib/opentelemetry-jmx-scraper/`, `/etc/opentelemetry/jmx-scraper/`, `/usr/lib/systemd/system/opentelemetry-jmx-scraper.service` |
 
 A vendor replacement package *must* own the same set of paths as the upstream package it replaces.
 This is what makes `--replaces` work: `dpkg` allows the new package to overwrite files owned by the replaced package.
@@ -474,7 +593,7 @@ The vendor package then declares `Provides: opentelemetry-java-autoinstrumentati
 ### Vendor package recipe
 
 A vendor building a replacement for, say, the Java auto-instrumentation package needs the following metadata.
-The examples below use [FPM](https://fpm.readthedocs.io/) syntax, but any packaging tool (nfpm, rpmbuild, dpkg-buildpackage) works as long as it sets the same fields:
+The examples below use [FPM](https://fpm.readthedocs.io/) syntax, but any packaging tool (rpmbuild, debbuild, dpkg-buildpackage, nfpm) works as long as it sets the same fields:
 
 ```bash
 # DEB
@@ -560,7 +679,7 @@ apt install opentelemetry-java-autoinstrumentation
 
 > [!NOTE]
 > This section documents gaps in the original [POC](https://github.com/open-telemetry/opentelemetry-injector/pull/239) in the OpenTelemetry Injector repository.
-> All gaps listed below have been addressed in the current implementation in `opentelemetry-packaging` using nfpm (see `packaging/builder/`).
+> All gaps listed below have been addressed in the current implementation in `opentelemetry-packaging` (see `packaging/builder/`).
 
 The POC implements most of the architecture above but had the following gaps relative to the proposed design:
 
@@ -805,12 +924,13 @@ No longer maintained.
 
 ### Packaging tool
 
-All packages are built with [nfpm](https://github.com/goreleaser/nfpm) as a Go library, for both DEB and RPM (see `packaging/builder/`).
-Package creation requires no FPM, Ruby, or Docker.
+All packages are built from one generated spec per component, with debbuild for DEB and rpmbuild for RPM, on the Open Build Service and, in containers, in CI and locally (see `packaging/builder/` and [package-publishing.md](package-publishing.md)).
+Go stages the payload into the spec's source archive beforehand, so the build itself compiles and downloads nothing.
+Package creation requires no FPM or Ruby.
 
 ### RPM weak dependencies
 
-The upstream packages use nfpm, which supports `Suggests` and `Recommends` as first-class fields for both DEB and RPM.
+The upstream packages declare `Suggests` and `Recommends` as spec tags, which rpmbuild and debbuild both support for RPM and DEB.
 
 Vendors using FPM should note that FPM does not have a native `--rpm-suggests` flag ([jordansissel/fpm#1457](https://github.com/jordansissel/fpm/issues/1457)).
 The `--rpm-tag` flag injects arbitrary directives into the RPM spec header, so `Suggests` is expressed as:

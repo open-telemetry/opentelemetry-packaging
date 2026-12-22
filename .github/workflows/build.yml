@@ -7,8 +7,6 @@ on:
   push:
     branches:
       - main
-    tags:
-      - "v[0-9]+.[0-9]+.[0-9]+**"
   pull_request:
 
 permissions:
@@ -34,8 +32,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # renovate: datasource=github-releases depName=astral-sh/uv
+          version: "0.13.17"
+
       - name: Run the Go command unit tests
         run: make go-unit-tests
+
+      - name: Run the register.js unit tests
+        run: make nodejs-unit-tests
 
       - name: Run the sitecustomize.py unit tests
         run: make python-unit-tests
@@ -54,55 +61,23 @@ jobs:
       - name: Run sitecustomize.py under every supported Python interpreter generation
         run: make integration-test-sitecustomize
 
-  build-packages:
-    runs-on: ${{ matrix.ARCH == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
-    strategy:
-      matrix:
-        SYS_PACKAGE: [ "deb", "rpm" ]
-        ARCH: [ "amd64", "arm64" ]
-    steps:
-      - name: Check out the codebase.
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Determine version
-        id: version
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF##*/}"
-            echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=0.0.0-dev" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build ${{ matrix.ARCH }} ${{ matrix.SYS_PACKAGE }} packages
-        env:
-          ARCH: ${{ matrix.ARCH }}
-          SYS_PACKAGE: ${{ matrix.SYS_PACKAGE }}
-          VERSION: ${{ steps.version.outputs.version }}
-          # Raises the GitHub API rate limit for the release-asset digest
-          # lookups in downloadInjector/downloadJavaAgent from 60/hour
-          # (shared across the whole runner IP range) to 5000/hour. Only
-          # reads public release metadata; no elevated permissions needed.
-          GITHUB_TOKEN: ${{ github.token }}
-        run: make "${SYS_PACKAGE}-packages" ARCH="${ARCH}" VERSION="${VERSION}"
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: opentelemetry-packages-${{ matrix.ARCH }}-${{ matrix.SYS_PACKAGE }}
-          path: ./build/packages/*.${{ matrix.SYS_PACKAGE }}
-          if-no-files-found: error
-
-  integration-tests:
-    needs: build-packages
+  # Builds the generated debbuild specs the way the Open Build Service does,
+  # and runs the metadata tests over the result. Everything else about that
+  # path is asserted against the text of the generated spec, which passes just
+  # as well when the spec is wrong in a way debbuild agrees with.
+  #
+  # This job builds on debian:12, and also builds the next-version injector and
+  # the mock vendor package, and hands all of it to the integration tests, which
+  # install the packages this job built rather than building their own.
+  # deb-source-rebuild-compat repeats the build on Ubuntu, whose dpkg differs in
+  # the compression it defaults to; it is a job of its own so that the
+  # integration tests do not wait on it, or get skipped when it fails.
+  deb-source-rebuild:
     strategy:
       fail-fast: false
       matrix:
-        SYS_PACKAGE: [ "deb", "rpm" ]
-        lang: [ "java", "nodejs", "dotnet", "python", "ruby", "lifecycle", "vendor" ]
+        image:
+          - debian@sha256:268fb24c39bca92d326dd83ea3abebe4a3f7751c804ffef23bb6d857dd343ff8 # debian:12
         arch: [ "amd64", "arm64" ]
     runs-on: ${{ matrix.arch == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     steps:
@@ -112,69 +87,181 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Download packages
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: opentelemetry-packages-${{ matrix.arch }}-${{ matrix.SYS_PACKAGE }}
-          path: ./build/packages
+      - name: Write the DEB sources
+        env:
+          # Raises the GitHub API rate limit for the release-asset digest
+          # lookups the payload staging makes.
+          GITHUB_TOKEN: ${{ github.token }}
+          # The archives are committed to OBS, where a changed archive is a
+          # rebuild; pinning the timestamp keeps an unchanged payload producing
+          # an unchanged archive. The value is arbitrary here: debbuild does not
+          # care, and the reproducible-deb-sources job checks the reproducibility.
+          SOURCE_DATE_EPOCH: "1700000000"
+        run: make obs-sources
 
-      - name: Run packaging integration tests for ${{ matrix.SYS_PACKAGE }}/${{ matrix.lang }}/${{ matrix.arch }}
+      - name: Build the specs with debbuild and check the metadata
+        run: make integration-test-deb-rebuild ARCH=${{ matrix.arch }} DEB_REBUILD_IMAGE=${{ matrix.image }}
+
+      - name: Build the next-version injector and the mock vendor package
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: make integration-test-${{ matrix.SYS_PACKAGE }}-${{ matrix.lang }} ARCH=${{ matrix.arch }}
+        run: make deb-next-package deb-vendor-package ARCH=${{ matrix.arch }} DEB_REBUILD_IMAGE=${{ matrix.image }}
 
-  publish-release:
-    runs-on: ubuntu-26.04
-    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'open-telemetry/opentelemetry-packaging'
-    needs: integration-tests
-    permissions:
-      contents: write
+      - name: Upload the packages for the integration tests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deb-packages-${{ matrix.arch }}
+          # Paths under build/ keep their deb-rebuild* directory names in the
+          # artifact, so a download into build/ restores the Makefile layout.
+          path: |
+            build/deb-rebuild/*.deb
+            build/deb-rebuild-next/*.deb
+            build/deb-rebuild-vendor/*.deb
+          if-no-files-found: error
+
+  # The DEB specs built and checked on Ubuntu, as deb-source-rebuild does on
+  # Debian, without the packages for the integration tests.
+  deb-source-rebuild-compat:
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - ubuntu@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8 # ubuntu:24.04
+        arch: [ "amd64", "arm64" ]
+    runs-on: ${{ matrix.arch == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     steps:
       - name: Check out the codebase.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Create artifacts directory
-        run: mkdir -p artifacts
-
-      - name: Download all artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          path: ./artifacts/
-          pattern: opentelemetry-packages-*
-
-      - name: Stage release assets
-        run: |
-          # Architecture-independent packages (RPM noarch, DEB _all: the
-          # metapackage plus the Java and Node.js agents) are built identically
-          # by every ARCH matrix job, so each appears once per arch artifact
-          # under the same filename. Flatten all artifacts into one directory so
-          # each basename becomes a single release asset; the per-arch copies of
-          # a noarch/all package share their NEVRA (only build metadata differs),
-          # so collapsing them to one is correct. Without this, the release step
-          # would try to upload two assets with the same name and fail.
-          mkdir -p dist
-          find artifacts -type f \( -name '*.deb' -o -name '*.rpm' \) \
-            -exec cp -f {} dist/ \;
-          echo "=== Release assets ==="
-          ls -1 dist | sort
-
-      - name: Release
+      - name: Write the DEB sources
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          shopt -s nullglob
-          assets=(dist/*.deb dist/*.rpm)
-          if (( ${#assets[@]} == 0 )); then
-            echo "No release assets found" >&2
-            exit 1
-          fi
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_DATE_EPOCH: "1700000000"
+        run: make obs-sources
 
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
-              --generate-notes \
-              --verify-tag
-          fi
+      - name: Build the specs with debbuild and check the metadata
+        run: make integration-test-deb-rebuild ARCH=${{ matrix.arch }} DEB_REBUILD_IMAGE=${{ matrix.image }}
+
+  # Writes the Python DEB sources twice with the same SOURCE_DATE_EPOCH and
+  # fails unless the two are byte-identical. OBS commits and releases a package
+  # whenever its source archive changes, so an archive that differs between two
+  # generations of the same payload releases identical content on every run
+  # that selects the package (#205). Python is the component whose payload pip
+  # writes, and the one that regressed.
+  reproducible-deb-sources:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Check out the codebase.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Write the Python DEB sources twice and compare them
+        env:
+          # Raises the GitHub API rate limit for the release-asset digest
+          # lookups the payload staging makes.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: make check-reproducible-obs-sources-python
+
+  # The same generated specs, built with rpmbuild the way OBS builds the Fedora repositories, then checked by the RPM metadata tests.
+  # It also builds the next-version injector and the mock vendor package and uploads everything for the integration tests, as deb-source-rebuild does.
+  # rpm-source-rebuild-compat repeats the build on AlmaLinux 9, in a job of its own for the same reason as deb-source-rebuild-compat.
+  rpm-source-rebuild:
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - registry.fedoraproject.org/fedora@sha256:98b558564d3510363f0f706a44b1ee9de461b030373d741c5729ae3f24d8cb26 # fedora:44
+        arch: [ "amd64", "arm64" ]
+    runs-on: ${{ matrix.arch == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    steps:
+      - name: Check out the codebase.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Write the sources
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_DATE_EPOCH: "1700000000"
+        run: make obs-sources
+
+      - name: Build the specs with rpmbuild and check the metadata
+        run: make integration-test-obs-rpm-rebuild ARCH=${{ matrix.arch }} RPM_REBUILD_IMAGE=${{ matrix.image }}
+
+      - name: Build the next-version injector and the mock vendor package
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: make rpm-next-package rpm-vendor-package ARCH=${{ matrix.arch }} RPM_REBUILD_IMAGE=${{ matrix.image }}
+
+      - name: Upload the packages for the integration tests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rpm-packages-${{ matrix.arch }}
+          path: |
+            build/rpm-rebuild/*.rpm
+            build/rpm-rebuild-next/*.rpm
+            build/rpm-rebuild-vendor/*.rpm
+          if-no-files-found: error
+
+  # The RPM specs built and checked under the oldest rpm they have to parse
+  # under (4.16, EL 9), without the packages for the integration tests.
+  rpm-source-rebuild-compat:
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - docker.io/almalinux/9-base@sha256:2edb3541b7909af131c4ca8ae2c8cb985b20c80364e1f1230de88fb1131a0228 # almalinux/9-base
+        arch: [ "amd64", "arm64" ]
+    runs-on: ${{ matrix.arch == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    steps:
+      - name: Check out the codebase.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Write the sources
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_DATE_EPOCH: "1700000000"
+        run: make obs-sources
+
+      - name: Build the specs with rpmbuild and check the metadata
+        run: make integration-test-obs-rpm-rebuild ARCH=${{ matrix.arch }} RPM_REBUILD_IMAGE=${{ matrix.image }}
+
+  integration-tests:
+    needs: [ deb-source-rebuild, rpm-source-rebuild ]
+    strategy:
+      fail-fast: false
+      matrix:
+        SYS_PACKAGE: [ "deb", "rpm" ]
+        lang: [ "java", "nodejs", "dotnet", "python", "ruby", "lifecycle", "vendor" ]
+        arch: [ "amd64", "arm64" ]
+        ubuntu: [ "24.04", "26.04" ]
+    runs-on: ${{ format('ubuntu-{0}{1}', matrix.ubuntu, matrix.arch == 'arm64' && '-arm' || '') }}
+    steps:
+      - name: Check out the codebase.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.SYS_PACKAGE }}-packages-${{ matrix.arch }}
+          path: ./build
+
+      - name: Run packaging integration tests for ${{ matrix.SYS_PACKAGE }}/${{ matrix.lang }}/${{ matrix.arch }} on Ubuntu ${{ matrix.ubuntu }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # The packages were downloaded, so their age says nothing about
+          # whether they match the checkout; the rebuild jobs built them from it.
+          PREBUILT_PACKAGES: "1"
+        run: make integration-test-${{ matrix.SYS_PACKAGE }}-${{ matrix.lang }} ARCH=${{ matrix.arch }}
