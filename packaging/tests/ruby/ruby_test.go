@@ -18,6 +18,9 @@ func TestRubyAutoInstrumentation(t *testing.T) {
 	t.Run("deb/ruby-3.3", func(t *testing.T) {
 		runRubyCase(t, "deb", "ruby:3.3-slim-bookworm", false)
 	})
+	t.Run("deb/ruby-4.0", func(t *testing.T) {
+		runRubyCase(t, "deb", "ruby:4.0", false)
+	})
 	t.Run("rpm/fedora-43", func(t *testing.T) {
 		runRubyCase(t, "rpm", "fedora:43", false)
 	})
@@ -26,6 +29,9 @@ func TestRubyAutoInstrumentation(t *testing.T) {
 func TestRubyDeclarativeConfiguration(t *testing.T) {
 	t.Run("deb/ruby-3.3", func(t *testing.T) {
 		runRubyCase(t, "deb", "ruby:3.3-slim-bookworm", true)
+	})
+	t.Run("deb/ruby-4.0", func(t *testing.T) {
+		runRubyCase(t, "deb", "ruby:4.0", true)
 	})
 }
 
@@ -60,12 +66,18 @@ func runRubyCase(t *testing.T, format, image string, declarative bool) {
 	env := sink.Env()
 	// The injector's default sampling rate can drop every request in a short test.
 	env["OTEL_TRACES_SAMPLER"] = "always_on"
+	env["OTEL_TRACES_EXPORTER"] = "otlp"
 	if declarative {
 		// If the file is ignored, the environment alone cannot export any traces.
 		env["OTEL_TRACES_EXPORTER"] = "none"
 		env["OTEL_CONFIG_FILE"] = "/etc/opentelemetry/ruby/otel-config.yaml"
 	}
 	container := startRuby(t, format, image, env, sink.HostAccessPorts())
+	defer func() {
+		if t.Failed() {
+			t.Log(testutil.ContainerLogs(t, t.Context(), container))
+		}
+	}()
 	assert.Equal(t, 200, testutil.ContainerHTTPGet(t, t.Context(), container, "3000/tcp", "/"))
 	traces := sink.WaitForTraces(t, 90*time.Second, func(tr *otelsink.Traces) bool {
 		return tr.WithKind(tracepb.Span_SPAN_KIND_CLIENT).WithResourceAttribute("service.name", "ruby-testapp").Len() > 0

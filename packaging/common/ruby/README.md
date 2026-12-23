@@ -5,7 +5,8 @@ The package supports CRuby 3.3, 3.4, and 4.0 on glibc.
 Other interpreters skip instrumentation before loading Bundler or the native protobuf extension.
 
 The agent installs instrumentations when the application calls `Bundler.require`.
-For a Bundler application that does not call it, set `OTEL_RUBY_REQUIRE_BUNDLER=true` and point `BUNDLE_GEMFILE` at the application's Gemfile.
+For a Bundler application that does not call it, set `OTEL_RUBY_REQUIRE_BUNDLER=true` and start the application in the directory containing its Gemfile.
+Alternatively, set `BUNDLE_GEMFILE` in the application's environment because the injector only accepts `OTEL_` variables in `default_env.conf` by default.
 The application does not need to declare any OpenTelemetry gems.
 
 By default, the upstream agent configures the SDK from environment variables.

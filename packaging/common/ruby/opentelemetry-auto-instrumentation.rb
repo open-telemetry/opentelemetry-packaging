@@ -12,6 +12,10 @@ abi = RUBY_VERSION[/\A\d+\.\d+/]
 return if Dir["#{gems}/google-protobuf-*/lib/google/#{abi}/protobuf_c.so"].empty?
 
 begin
+  # Ruby 4 moved logger out of the default gems. Under bundle exec it may
+  # be hidden, so let the application's load path take precedence over ours.
+  $LOAD_PATH.concat(Dir["#{gems}/logger-*/lib"])
+
   if ENV['OTEL_CONFIG_FILE'].to_s.empty?
     # Resolve require_relative from the original gem, including its version file.
     require Dir["#{gems}/opentelemetry-auto-instrumentation-*/lib/opentelemetry-auto-instrumentation.rb"].first
