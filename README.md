@@ -27,6 +27,7 @@ The language packages only suggest the injector, so without it the agents are in
 | `opentelemetry-nodejs-autoinstrumentation` | Node.js agent |
 | `opentelemetry-dotnet-autoinstrumentation` | .NET agent |
 | `opentelemetry-python-autoinstrumentation` | Python agent |
+| `opentelemetry-ruby-autoinstrumentation` | [Ruby agent](packaging/common/ruby/README.md) for CRuby 3.3, 3.4, and 4.0 with Bundler |
 
 ### Debian
 
@@ -103,6 +104,15 @@ sudo apt install opentelemetry-injector opentelemetry-dotnet-autoinstrumentation
 
 ```sh
 sudo apt install opentelemetry-injector opentelemetry-python-autoinstrumentation
+```
+
+</details>
+
+<details>
+<summary>Ruby</summary>
+
+```sh
+sudo apt install opentelemetry-injector opentelemetry-ruby-autoinstrumentation
 ```
 
 </details>
@@ -186,6 +196,15 @@ sudo apt install opentelemetry-injector opentelemetry-python-autoinstrumentation
 
 </details>
 
+<details>
+<summary>Ruby</summary>
+
+```sh
+sudo apt install opentelemetry-injector opentelemetry-ruby-autoinstrumentation
+```
+
+</details>
+
 ### Fedora, RHEL, and derivatives
 
 #### Repository
@@ -239,6 +258,15 @@ sudo dnf install opentelemetry-injector opentelemetry-dotnet-autoinstrumentation
 
 ```sh
 sudo dnf install opentelemetry-injector opentelemetry-python-autoinstrumentation
+```
+
+</details>
+
+<details>
+<summary>Ruby</summary>
+
+```sh
+sudo dnf install opentelemetry-injector opentelemetry-ruby-autoinstrumentation
 ```
 
 </details>
@@ -487,7 +515,7 @@ EOF
 Restart the instrumented applications for the new environment to take effect.
 Every instrumented process on the host now exports directly to the configured endpoint; there is no local relay.
 
-This option is validated by `Test<Language>DeclarativeConfiguration` in `packaging/tests/{java,nodejs,dotnet,python}/`, which points the shipped configuration file at a test sink and asserts telemetry arrives.
+This option is validated by `Test<Language>DeclarativeConfiguration` in `packaging/tests/{java,nodejs,dotnet,python,ruby}/`, which points the shipped configuration file at a test sink and asserts telemetry arrives.
 
 ### Option 2: A local Collector
 
@@ -567,7 +595,7 @@ Package images also distribute package contents as container images.
 ### Infrastructure and packaging
 
 - Establish APT and RPM repository infrastructure for OpenTelemetry packages
-- Publish modular system packages for the Injector, OBI, and language-specific auto-instrumentation (Java, .NET, Node.js, Python)
+- Publish modular system packages for the Injector, OBI, and language-specific auto-instrumentation (Java, .NET, Node.js, Python, Ruby)
 - Integrate existing OpenTelemetry Collector packages into repositories
 - Define versioning policies aligned with Debian, Ubuntu, and Red Hat practices
 

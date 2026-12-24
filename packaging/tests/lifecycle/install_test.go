@@ -50,7 +50,7 @@ var installScenarios = []scenario{
 
 			require.True(t, h.installed(t, ctx, "opentelemetry-injector"))
 			require.True(t, h.installed(t, ctx, "opentelemetry-java-autoinstrumentation"))
-			for _, lang := range []string{"nodejs", "dotnet", "python"} {
+			for _, lang := range []string{"nodejs", "dotnet", "python", "ruby"} {
 				require.False(t, h.installed(t, ctx, "opentelemetry-"+lang+"-autoinstrumentation"))
 			}
 			require.True(t, h.fileExists(t, ctx, injectorConfDir+"/conf.d/java.conf"),

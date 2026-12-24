@@ -36,6 +36,8 @@ const (
 	dotnetConfigDir    = configDir + "/dotnet"
 	pythonInstallDir   = installDir + "/python"
 	pythonConfigDir    = configDir + "/python"
+	rubyInstallDir     = installDir + "/ruby"
+	rubyConfigDir      = configDir + "/ruby"
 )
 
 // Injector is the opentelemetry-injector package component.
@@ -108,6 +110,19 @@ var Python = Component{
 	ContentsFunc: pythonContents,
 }
 
+// Ruby is the opentelemetry-ruby-autoinstrumentation package component.
+var Ruby = Component{
+	Name:            "ruby",
+	PackageName:     "opentelemetry-ruby-autoinstrumentation",
+	Description:     rubyDescription,
+	LongDescription: rubyLongDescription,
+	Relations: Relations{
+		Provides: []string{"opentelemetry-ruby-autoinstrumentation1"},
+		Suggests: []string{"opentelemetry-injector1"},
+	},
+	ContentsFunc: rubyContents,
+}
+
 // Meta is the opentelemetry metapackage component.
 var Meta = Component{
 	Name:            "meta",
@@ -122,6 +137,7 @@ var Meta = Component{
 			"opentelemetry-nodejs-autoinstrumentation1",
 			"opentelemetry-dotnet-autoinstrumentation1",
 			"opentelemetry-python-autoinstrumentation1",
+			"opentelemetry-ruby-autoinstrumentation1",
 		},
 	},
 	ContentsFunc: metaContents,
@@ -138,6 +154,7 @@ const (
 	nodejsDescription   = "OpenTelemetry Node.js Auto-Instrumentation"
 	dotnetDescription   = "OpenTelemetry .NET Automatic Instrumentation"
 	pythonDescription   = "OpenTelemetry Python Auto-Instrumentation"
+	rubyDescription     = "OpenTelemetry Ruby Auto-Instrumentation"
 	metaDescription     = "OpenTelemetry Auto-Instrumentation Suite (metapackage)"
 )
 
@@ -188,6 +205,12 @@ the configuration is valid, and that no conflicting instrumentation or
 dependency is already present; instrumentation stays off when any check fails,
 so a misconfigured host runs its applications unchanged rather than breaking
 them.`
+
+	rubyLongDescription = `The OpenTelemetry Ruby instrumentations collect telemetry from Ruby
+applications that load their dependencies through Bundler.
+
+The OpenTelemetry injector loads the bundled gems on supported Ruby
+interpreters. Applications do not need to add them to their Gemfile.`
 
 	metaLongDescription = `Installs the OpenTelemetry injector and, by recommendation, the
 auto-instrumentation for every supported language, so that applications on the
@@ -387,6 +410,38 @@ func pythonContents(cfg Config) (Contents, func(), error) {
 	}, cleanup, nil
 }
 
+func rubyContents(cfg Config) (Contents, func(), error) {
+	staging, err := os.MkdirTemp("", "otel-ruby-*")
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanup := func() { os.RemoveAll(staging) }
+
+	rubyDir := filepath.Join(staging, "ruby")
+	if err := os.MkdirAll(rubyDir, 0o755); err != nil {
+		return nil, cleanup, err
+	}
+	if err := downloadRubyAgent(cfg, rubyDir); err != nil {
+		return nil, cleanup, fmt.Errorf("downloading Ruby agent: %w", err)
+	}
+
+	manPath, err := componentManPage(cfg, staging, "ruby")
+	if err != nil {
+		return nil, cleanup, err
+	}
+
+	commonDir := filepath.Join(cfg.PackagingDir, "common")
+	return Contents{
+		tree(rubyDir, rubyInstallDir+"/glibc"),
+		regularFile(filepath.Join(commonDir, "ruby", "opentelemetry-auto-instrumentation.rb"), rubyInstallDir+"/glibc/opentelemetry-auto-instrumentation.rb", 0o644),
+		configFile(filepath.Join(commonDir, "ruby", "otel-config.yaml"), rubyConfigDir+"/otel-config.yaml"),
+		regularFile(filepath.Join(commonDir, "ruby", "injector.conf"), injectorConfigDir+"/conf.d/ruby.conf", 0o644),
+		regularFile(manPath, "/usr/share/man/man8/opentelemetry-ruby.8.gz", 0o644),
+		regularFile(filepath.Join(commonDir, "ruby", "README.md"), "/usr/share/doc/opentelemetry-ruby-autoinstrumentation/README.md", 0o644),
+		regularFile(filepath.Join(commonDir, "ruby", "Gemfile.lock"), "/usr/share/doc/opentelemetry-ruby-autoinstrumentation/Gemfile.lock", 0o644),
+	}, cleanup, nil
+}
+
 func metaContents(cfg Config) (Contents, func(), error) {
 	staging, err := os.MkdirTemp("", "otel-meta-*")
 	if err != nil {
@@ -425,6 +480,18 @@ func manPageTemplate(cfg Config, component string) string {
 // it, which is what "opentelemetry-java-autoinstrumentation <version>" reads as
 // to anyone running man(1).
 func UpstreamVersion(cfg Config, component string) (string, error) {
+	if component == "ruby" {
+		pins, err := readRubyPins(cfg)
+		if err != nil {
+			return "", err
+		}
+		for _, pin := range pins {
+			if pin.name == "opentelemetry-auto-instrumentation" {
+				return pin.version, nil
+			}
+		}
+		return "", fmt.Errorf("missing opentelemetry-auto-instrumentation in Gemfile.lock")
+	}
 	if component == "python" {
 		// Python ships no single upstream artifact: its payload is a set of
 		// wheels pinned in requirements.txt. opentelemetry-distro is the

@@ -36,7 +36,12 @@ func main() {
 	version := flag.String("version", "", "Package version for every component (defaults to each component's upstream version pin)")
 	release := flag.String("release", "", "Packaging revision (defaults to 1)")
 	outputDir := flag.String("output", "build/obs-sources", "Output directory; each component gets a subdirectory named after its package")
-	component := flag.String("component", "all", "Component to write: injector, java, nodejs, dotnet, python, meta, or all")
+	var names []string
+	for _, comp := range builder.AllComponents {
+		names = append(names, comp.Name)
+	}
+	choices := strings.Join(names, ", ") + ", or all"
+	component := flag.String("component", "all", "Component to write: "+choices)
 	packagingDir := flag.String("packaging-dir", "", "Path to packaging/ directory (auto-detected if empty)")
 	configCheckDir := flag.String("config-check-dir", filepath.Join("build", "bin"),
 		"Directory holding the prebuilt otel-config-check-<arch> binaries, one per architecture")
@@ -77,7 +82,7 @@ func main() {
 	if *component != "all" {
 		selected, ok := builder.ComponentByName(*component)
 		if !ok {
-			log.Fatalf("error: unknown component %q (expected injector, java, nodejs, dotnet, python, meta, or all)", *component)
+			log.Fatalf("error: unknown component %q (expected %s)", *component, choices)
 		}
 		components = []builder.Component{selected}
 	}

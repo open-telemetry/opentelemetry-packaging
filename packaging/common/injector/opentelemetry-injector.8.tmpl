@@ -11,7 +11,7 @@ and requires no manual invocation.
 .B opentelemetry-injector
 is an LD_PRELOAD-based mechanism that automatically injects OpenTelemetry
 auto-instrumentation agents into processes at startup. It supports Java,
-Node.js, .NET, and Python runtimes.
+Node.js, .NET, Python, and Ruby runtimes.
 .PP
 When a process starts, the injector library detects the runtime environment
 and loads the appropriate OpenTelemetry agent to enable automatic telemetry
@@ -59,6 +59,10 @@ runtimeconfig.json targets an older version are skipped.
 .B python_auto_instrumentation_agent_path_prefix
 Path prefix for the Python agent (the injector resolves the glibc/
 subdirectory beneath it and prepends it to PYTHONPATH).
+.TP
+.B ruby_auto_instrumentation_agent_path_prefix
+Path prefix for the Ruby agent. The injector sets RUBYOPT and
+OTEL_RUBY_ADDITIONAL_GEM_PATH using the glibc/ subdirectory.
 .SH ENVIRONMENT
 The following environment variables can be used to control instrumentation:
 .TP
@@ -81,7 +85,8 @@ Set the logs exporter (e.g., otlp, console, none).
 .BR opentelemetry-java (8),
 .BR opentelemetry-nodejs (8),
 .BR opentelemetry-dotnet (8),
-.BR opentelemetry-python (8)
+.BR opentelemetry-python (8),
+.BR opentelemetry-ruby (8)
 .SH AUTHORS
 The OpenTelemetry Authors
 .SH BUGS

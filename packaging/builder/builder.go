@@ -4,7 +4,7 @@
 // Package builder describes the OpenTelemetry DEB and RPM packages and
 // prepares what builds them.
 //
-// Each component (injector, java, nodejs, dotnet, python, meta) is described as
+// Each component (injector, java, nodejs, dotnet, python, ruby, meta) is described as
 // a Component that carries the package metadata declaratively and knows how to
 // stage its payload, as Contents (see package payload). WriteOBSSources stages the
 // payload into the source archive and spec the Open Build Service builds with
@@ -168,6 +168,7 @@ var AllComponents = []Component{
 	Nodejs,
 	Dotnet,
 	Python,
+	Ruby,
 	Meta,
 }
 
