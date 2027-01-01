@@ -20,6 +20,11 @@ type obsRepo struct {
 	t *testing.T
 }
 
+func rubyLock(version string) string {
+	spec := "opentelemetry-auto-instrumentation (" + version + ")"
+	return "GEM\n  specs:\n    " + spec + "\n\nCHECKSUMS\n  " + spec + " sha256=" + strings.Repeat("a", 64) + "\n"
+}
+
 func newOBSRepo(t *testing.T) obsRepo {
 	t.Helper()
 	t.Chdir(t.TempDir())
@@ -30,6 +35,7 @@ func newOBSRepo(t *testing.T) obsRepo {
 	writeFixture(t, "packaging/common/nodejs/release.txt", "0.81.1\n")
 	writeFixture(t, "packaging/common/dotnet/release.txt", "v1.18.0\n")
 	writeFixture(t, "packaging/common/python/requirements.txt", "opentelemetry-distro==0.66b2\n")
+	writeFixture(t, "packaging/common/ruby/Gemfile.lock", rubyLock("0.1.1"))
 	writeFixture(t, "packaging/common/meta/release.txt", "0.0.3\n")
 	writeFixture(t, "packaging/builder/components.go", "package builder\n")
 	r.commit("1000000000", "Package inputs")
@@ -85,6 +91,7 @@ func TestOBSPlanVersionsEachPackageByItsPin(t *testing.T) {
 		{Component: "nodejs", Package: "opentelemetry-nodejs-autoinstrumentation", Version: "0.81.1", SourceDateEpoch: "1000000000"},
 		{Component: "dotnet", Package: "opentelemetry-dotnet-autoinstrumentation", Version: "1.18.0", SourceDateEpoch: "1000000000"},
 		{Component: "python", Package: "opentelemetry-python-autoinstrumentation", Version: "0.66b2", SourceDateEpoch: "1000000000"},
+		{Component: "ruby", Package: "opentelemetry-ruby-autoinstrumentation", Version: "0.1.1", SourceDateEpoch: "1000000000"},
 		{Component: "meta", Package: "opentelemetry", Version: "0.0.3", SourceDateEpoch: "1000000000"},
 	}, runOBSPlan(t, "", ""))
 }
@@ -120,10 +127,11 @@ func TestOBSPlanSelectsChangesSinceBase(t *testing.T) {
 		{"unrelated", "README.md", []string{}},
 		{"one pin", "packaging/common/java/release.txt", []string{"java"}},
 		{"python requirements", "packaging/common/python/requirements.txt", []string{"python"}},
+		{"ruby lock", "packaging/common/ruby/Gemfile.lock", []string{"ruby"}},
 		{"metapackage", "packaging/common/meta/release.txt", []string{"meta"}},
 		{"component config", "packaging/common/injector/otel-injector.conf", []string{"injector"}},
-		{"builder", "packaging/builder/obsspec.go", []string{"injector", "java", "nodejs", "dotnet", "python", "meta"}},
-		{"DEB source generator", "cmd/build-spec/obs/main.go", []string{"injector", "java", "nodejs", "dotnet", "python", "meta"}},
+		{"builder", "packaging/builder/obsspec.go", []string{"injector", "java", "nodejs", "dotnet", "python", "ruby", "meta"}},
+		{"DEB source generator", "cmd/build-spec/obs/main.go", []string{"injector", "java", "nodejs", "dotnet", "python", "ruby", "meta"}},
 		// The workflow and the tools around it decide what is uploaded, not
 		// what it contains.
 		{"workflow", ".github/workflows/obs.yml", []string{}},
@@ -138,6 +146,8 @@ func TestOBSPlanSelectsChangesSinceBase(t *testing.T) {
 			switch {
 			case strings.HasSuffix(tc.path, "release.txt"):
 				content = "9.9.9\n"
+			case strings.HasSuffix(tc.path, "Gemfile.lock"):
+				content = rubyLock("0.2.0")
 			case strings.HasSuffix(tc.path, "requirements.txt"):
 				content = "opentelemetry-distro==0.67b0\n"
 			}

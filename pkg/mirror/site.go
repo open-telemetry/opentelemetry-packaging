@@ -45,6 +45,7 @@ var siteLanguages = []siteLanguage{
 	{Name: "Node.js", Package: "opentelemetry-nodejs-autoinstrumentation"},
 	{Name: ".NET", Package: "opentelemetry-dotnet-autoinstrumentation"},
 	{Name: "Python", Package: "opentelemetry-python-autoinstrumentation"},
+	{Name: "Ruby", Package: "opentelemetry-ruby-autoinstrumentation"},
 }
 
 // siteRepository describes one mirrored repository on the landing pages.

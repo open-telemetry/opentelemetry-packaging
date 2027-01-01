@@ -241,7 +241,7 @@ jobs:
       fail-fast: false
       matrix:
         SYS_PACKAGE: [ "deb", "rpm" ]
-        lang: [ "java", "nodejs", "dotnet", "python", "lifecycle", "vendor" ]
+        lang: [ "java", "nodejs", "dotnet", "python", "ruby", "lifecycle", "vendor" ]
         arch: [ "amd64", "arm64" ]
         ubuntu: [ "24.04", "26.04" ]
     runs-on: ${{ format('ubuntu-{0}{1}', matrix.ubuntu, matrix.arch == 'arm64' && '-arm' || '') }}

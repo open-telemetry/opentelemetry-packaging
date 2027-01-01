@@ -14,7 +14,7 @@ on:
         required: false
         type: string
       packages:
-        description: "all, or a comma-separated list of components (injector, java, nodejs, dotnet, python, meta)"
+        description: "all, or a comma-separated list of components (injector, java, nodejs, dotnet, python, ruby, meta)"
         required: false
         default: all
         type: string

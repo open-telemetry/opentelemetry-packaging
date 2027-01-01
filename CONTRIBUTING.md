@@ -35,8 +35,9 @@ pkg/mirror/                 Signed repository verification, sync planning, condi
 packaging/
   builder/                   Go library that describes the packages and writes their OBS sources
     builder.go               Component and Config types, common metadata
-    components.go            Per-component definitions (injector, java, nodejs, dotnet, python, meta)
+    components.go            Per-component definitions (injector, java, nodejs, dotnet, python, ruby, meta)
     download.go              Upstream artifact download helpers
+    ruby.go                  Ruby gem selection, verification, and extraction
     obsspec.go               Unified debbuild and rpmbuild spec generation for the OBS build, one spec per component
     obssources.go            OBS source archives: the payload staged for every architecture
     stage.go                 Payload staging into a buildroot, with generated %files lists
@@ -49,6 +50,7 @@ packaging/
     dotnet/                  "
     python/                  Config, man page template, README, requirements.txt (bundle version pins), test-requirements-*.txt (pyproto test tooling pins, kept out of vendor/ so Renovate sees them), sitecustomize.py (plus its unit tests)
       vendor/                The pyproto exporter chain, developed here with its test suites (unpublished pure-Python packages; see its README)
+    ruby/                    Ruby entry point, configuration, man page template, README, Gemfile, and Gemfile.lock
     meta/                    release.txt: the metapackage's own version, bumped by hand (not Renovate-managed)
   changes/                   Selects the components a set of changed paths affects, for CI
   images/                    Package-image tooling
@@ -61,7 +63,7 @@ packaging/
     metadata/                       Host-side metadata validation of the debbuild and rpmbuild output
     images/                         Package-image contents and copy tests
     pyprotogrpc/                    Pure-Python gRPC transport tests against the otel-sink (host-side)
-    {python,java,nodejs,dotnet}/    Matrix E2E tests (deb+rpm × base images) asserting via the otel-sink
+    {python,java,nodejs,dotnet,ruby}/    Matrix E2E tests (deb+rpm × base images) asserting via the otel-sink
                                     (python/ also hosts the sitecustomize.py interpreter compatibility tests)
     lifecycle/                      Package lifecycle tests (preload scripts, config handling, install/remove scenarios)
     vendor/                         Vendor replacement tests (plus mkvendor/, which writes the mock acme package's OBS sources)
@@ -85,6 +87,7 @@ OBS builds have no network access, so everything below happens while the sources
    - Java agent JAR from [opentelemetry-java-instrumentation](https://github.com/open-telemetry/opentelemetry-java-instrumentation) GitHub Releases
    - Node.js agent from npm (`@opentelemetry/auto-instrumentations-node`)
    - .NET agent from [opentelemetry-dotnet-instrumentation](https://github.com/open-telemetry/opentelemetry-dotnet-instrumentation) GitHub Releases (glibc only; musl-based distributions use apk, which this project does not build)
+   - Ruby gems from RubyGems with SHA-256 checksums from `packaging/common/ruby/Gemfile.lock`, including the native `google-protobuf` gem for the target architecture
    - Python packages via `pip`, as defined by `packaging/common/python/requirements.txt`
 
    The Python package bundles compiled C extensions, so its wheels are fetched
@@ -127,7 +130,7 @@ rpmbuild and debbuild read it from there, through the specs generated from it.
 ### Dependencies rpmbuild adds
 
 An RPM built by rpmbuild also gets dependencies generated automatically from the payload.
-The Node.js package gains `Requires: /usr/bin/node`, the Python package `Requires: /usr/bin/python3`, and both the .NET and Python packages pick up the glibc symbol versions their bundled binaries need.
+The Node.js package gains `Requires: /usr/bin/node`, the Python package `Requires: /usr/bin/python3`, and the .NET, Python, and Ruby packages pick up the glibc symbol versions their bundled binaries need.
 Those requirements are kept, since they are real constraints on where a package can install.
 
 The matching `Provides` are not.
@@ -247,7 +250,9 @@ PACKAGES_DIR=<dir> go test -run TestDeb ./packaging/tests/metadata/
 
 ### Upstream version pins
 
-Each upstream artifact version is pinned in a `packaging/common/<component>/release.txt` file (Python instead pins its packages in `packaging/common/python/requirements.txt`):
+Most components pin their upstream artifact in `packaging/common/<component>/release.txt`.
+Python uses `packaging/common/python/requirements.txt`, and Ruby uses `packaging/common/ruby/Gemfile.lock`.
+For example, the Java pin looks like this.
 
 ```
 # renovate: datasource=github-releases depName=open-telemetry/opentelemetry-java-instrumentation
@@ -257,6 +262,14 @@ v2.16.0
 [Renovate](https://docs.renovatebot.com/) automatically opens PRs when upstream releases are published.
 The metapackage ships no upstream artifact, so `packaging/common/meta/release.txt` has no `# renovate:` annotation and Renovate leaves it alone.
 Bump it by hand when the metapackage's own relations or contents change, not when a package it pulls in is updated.
+
+When updating the Ruby gems, edit `packaging/common/ruby/Gemfile` and regenerate the lockfile in that directory with Bundler 4.
+Keep both Linux GNU platforms and their checksums in the lockfile.
+The builder reads the package version from the resolved `opentelemetry-auto-instrumentation` gem.
+
+```sh
+bundle lock --add-platform aarch64-linux-gnu x86_64-linux-gnu --add-checksums
+```
 
 ## Building packages
 
@@ -437,6 +450,12 @@ make integration-test-rpm-nodejs
 make integration-test-deb-python
 ```
 
+To check Ruby instrumentation, declarative configuration, and startup on an unsupported interpreter, run the Ruby DEB tests.
+
+```sh
+make integration-test-deb-ruby
+```
+
 The DEB targets also run the per-language declarative-configuration scenarios (`Test<Lang>DeclarativeConfiguration`), which point `OTEL_CONFIG_FILE` at the shipped `otel-config.yaml` and assert telemetry end to end.
 
 ### Lifecycle and vendor tests (containers required)
@@ -494,14 +513,16 @@ To add a new language auto-instrumentation package:
 
 1. Create config files in `packaging/common/<lang>/` (injector.conf, man page template, and README).
    Add a language-specific declarative configuration file `packaging/common/<lang>/otel-config.yaml`, shipped at `/etc/opentelemetry/<lang>/otel-config.yaml`.
-2. Add a version pin file `packaging/common/<lang>/release.txt`.
-3. Add a download function in `packaging/builder/download.go`.
-4. Add a component definition in `packaging/builder/components.go` (follow the pattern of `javaInfo`).
-5. Register the component in the `AllComponents` slice.
+2. Pin the upstream version in `packaging/common/<lang>/release.txt` or teach `builder.UpstreamVersion` to read the language lockfile.
+3. Add a download function in `packaging/builder/`.
+4. Add a component definition in `packaging/builder/components.go` following the pattern of `Java`.
+5. Register the component in `AllComponents`, the Makefile, and the OBS build plan tests.
+   When adding a recommendation to `Meta`, bump `packaging/common/meta/release.txt`.
 6. Add metadata tests in `packaging/tests/metadata/metadata_test.go`.
 7. Add a matrix integration test in `packaging/tests/<lang>/`: one `<lang>_test.go` with a `{deb, rpm} × base image` matrix, plus `Dockerfile.deb` and `Dockerfile.rpm` parameterized by `BASE_IMAGE`. Assert on the exported telemetry via `testutil/otelsink`.
 8. Add the language to the `languages` list in `packaging/tests/lifecycle/lifecycle_test.go`, so the install scenarios cover it.
-9. Add the language to the `lang` matrix in `.github/workflows/build.yml`.
+9. Add the language to the `lang` matrix in `.github/workflows/build.yml` and the configuration tests in `cmd/otel-config-check/`.
+10. Add the package to `siteLanguages` in `pkg/mirror/site.go` and the installation examples in the README.
 
 ## Releasing
 

@@ -23,6 +23,8 @@ Validate that built packages declare the correct metadata fields without startin
 | Java provides `opentelemetry-java-autoinstrumentation1` | Virtual package for vendor replacement |
 | Node.js provides `opentelemetry-nodejs-autoinstrumentation1` | Virtual package for vendor replacement |
 | .NET provides `opentelemetry-dotnet-autoinstrumentation1` | Virtual package for vendor replacement |
+| Python provides `opentelemetry-python-autoinstrumentation1` | Virtual package for vendor replacement |
+| Ruby provides `opentelemetry-ruby-autoinstrumentation1` | Virtual package for vendor replacement |
 | Metapackage depends on `opentelemetry-injector1` | Not a concrete package name |
 | Metapackage depends on `opentelemetry-java-autoinstrumentation1` | Not a concrete package name |
 | Metapackage depends on `opentelemetry-nodejs-autoinstrumentation1` | Not a concrete package name |
@@ -49,6 +51,8 @@ Validate that packages contain the expected files at the expected paths with cor
 | Node.js contains `conf.d/nodejs.conf` with correct path | Drop-in references correct entry point |
 | .NET contains native profiler for glibc and musl | Both libc flavors |
 | .NET contains `conf.d/dotnet.conf` with correct path prefix | Drop-in references correct prefix |
+| Python contains its glibc bundle and `conf.d/python.conf` | Bundle and injector path prefix |
+| Ruby contains its glibc gem bundle, fixed entry point, and `conf.d/ruby.conf` | Bundle and injector path prefix |
 | Man pages are present and gzipped | Documentation |
 
 **Implementation:** List package contents natively in Go with `pault.ag/go/debian` and `cavaliergopher/rpm` (no `dpkg-deb` or `rpm` CLI tools).
@@ -120,7 +124,7 @@ Validate that individual packages and combinations install correctly via `apt`/`
 Removing the injector does remove the `opentelemetry` metapackage, which hard-depends on it; the language packages stay installed.
 
 **Implementation:** Run `apt install`/`apt remove` sequences in containers and verify package state with `dpkg -l`.
-Implemented in `packaging/tests/lifecycle/install_test.go`, for Python as well.
+Implemented in `packaging/tests/lifecycle/install_test.go` for all language packages.
 
 ### 6. Vendor replacement
 
@@ -151,15 +155,18 @@ Implemented in `packaging/tests/vendor/vendor_test.go`; the mock package is buil
 
 ### 7. E2E telemetry (existing, expanded)
 
-Already implemented for Java, Node.js, .NET, and Python across DEB and RPM.
-No changes needed.
+Implemented for Java, Node.js, .NET, Python, and Ruby across DEB and RPM.
+The Ruby scenario starts an application with no OpenTelemetry dependency in its Gemfile and asserts that injector-activated instrumentation exports an OTLP client span.
+The DEB tests run the application with `bundle exec` on Ruby 3.3 and 4.0, with no `logger` dependency in the application Gemfile.
+On Debian 12, the test verifies that the injector sets `RUBYOPT` and that Ruby 3.1 starts without loading the agent.
 
 ### 8. Declarative configuration E2E
 
-One scenario per language (`Test<Lang>DeclarativeConfiguration`, DEB and one base image only — the configuration-file mechanism does not vary with the packaging format):
-the workload container sets `OTEL_CONFIG_FILE` to the shipped `/etc/opentelemetry/<language>/otel-config.yaml` (plus `OTEL_EXPERIMENTAL_FILE_BASED_CONFIGURATION_ENABLED=true` for .NET), and the test asserts traces arrive at the sink.
+Each language runs `Test<Lang>DeclarativeConfiguration` on DEB.
+The workload container sets `OTEL_CONFIG_FILE` to the shipped `/etc/opentelemetry/<language>/otel-config.yaml` (plus `OTEL_EXPERIMENTAL_FILE_BASED_CONFIGURATION_ENABLED=true` for .NET), and the test asserts traces arrive at the sink.
 This proves the whole declarative chain: the shipped file is valid, the `${VAR}` interpolations pick up the endpoint, service name, and resource attributes the injector injects (the sink's per-test `test.id` arrives via `attributes_list`), and each agent's file configurator activates — including sitecustomize.py's `otel-config-check` validation for Python and the `startNodeSDK` routing in the Node.js `register.js` wrapper.
 Declarative runs assert traces only: under `OTEL_CONFIG_FILE` the SDKs ignore the env-var schedule tuning the images set, so metrics follow the default 60-second cadence.
+The Ruby scenario sets `OTEL_TRACES_EXPORTER=none` so it can only pass when the file configures the exporter.
 The scenarios run inside the `integration-test-deb-<language>` targets.
 
 ## Test infrastructure
@@ -190,10 +197,12 @@ make integration-test-deb-java            # E2E telemetry
 make integration-test-deb-nodejs          # E2E telemetry
 make integration-test-deb-dotnet          # E2E telemetry
 make integration-test-deb-python          # E2E telemetry
+make integration-test-deb-ruby            # E2E telemetry
 make integration-test-rpm-java            # E2E telemetry
 make integration-test-rpm-nodejs          # E2E telemetry
 make integration-test-rpm-dotnet          # E2E telemetry
 make integration-test-rpm-python          # E2E telemetry
+make integration-test-rpm-ruby            # E2E telemetry
 make integration-test-deb-lifecycle       # DEB install/remove/upgrade/config
 make integration-test-rpm-lifecycle       # RPM install/remove/upgrade/config
 make integration-test-deb-vendor          # DEB vendor replacement

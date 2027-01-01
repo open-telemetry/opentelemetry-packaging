@@ -123,7 +123,7 @@ var scenarios = []scenario{
 			t.Logf("Java provider resolution with two candidates: upstream=%v, acme=%v", upstream, acme)
 			// The single-provider virtuals must resolve normally regardless
 			// of the Java ambiguity.
-			for _, lang := range []string{"nodejs", "dotnet", "python"} {
+			for _, lang := range []string{"nodejs", "dotnet", "python", "ruby"} {
 				require.True(t, h.installed(t, ctx, "opentelemetry-"+lang+"-autoinstrumentation"),
 					"%s has a single provider and should be installed via Recommends", lang)
 			}

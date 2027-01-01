@@ -17,7 +17,7 @@ The SIG's [design principles](https://github.com/open-telemetry/community/blob/m
 
 > Enable vendor packages to provide alternatives to upstream offerings
 
-A vendor (e.g., a commercial observability provider or a Linux distribution) should be able to ship their own Java, Node.js, .NET, or Python auto-instrumentation package that cleanly replaces the upstream equivalent.
+A vendor (e.g., a commercial observability provider or a Linux distribution) should be able to ship their own Java, Node.js, .NET, Python, or Ruby auto-instrumentation package that cleanly replaces the upstream equivalent.
 Users who installed everything through the `opentelemetry` metapackage should be able to swap a single language package without breaking their system.
 
 This document describes all packages in the first version of the system packages, with the changes needed to support vendor overrides.
@@ -28,8 +28,8 @@ This document describes all packages in the first version of the system packages
 
 ## Packages overview
 
-The first version ships seven packages, each available as both DEB and RPM.
-Six of them form an integrated suite around the injector; the seventh, `opentelemetry-jmx-scraper`, is fully independent — see [Independent packages](#independent-packages).
+The suite includes 7 packages built around the injector, each available as both DEB and RPM.
+The 8th package, `opentelemetry-jmx-scraper`, is [independent](#independent-packages).
 
 | Package | Description | Architecture |
 |---------|-------------|-------------|
@@ -38,6 +38,7 @@ Six of them form an integrated suite around the injector; the seventh, `opentele
 | `opentelemetry-nodejs-autoinstrumentation` | OpenTelemetry Node.js auto-instrumentation | `all` / `noarch` |
 | `opentelemetry-dotnet-autoinstrumentation` | OpenTelemetry .NET Automatic Instrumentation (glibc only) | Per-arch (`amd64`, `arm64`) |
 | `opentelemetry-python-autoinstrumentation` | OpenTelemetry Python auto-instrumentation | Per-arch (`amd64`, `arm64`) |
+| `opentelemetry-ruby-autoinstrumentation` | OpenTelemetry Ruby auto-instrumentation | Per-arch (`amd64`, `arm64`) |
 | `opentelemetry` | Metapackage that pulls in the injector and all language packages | `all` / `noarch` |
 | `opentelemetry-jmx-scraper` | Standalone OpenTelemetry JMX metrics scraper (independent of the metapackage) | `all` / `noarch` |
 
@@ -49,7 +50,8 @@ opentelemetry  (metapackage)
 ├── Recommends: opentelemetry-java-autoinstrumentation1   (virtual)
 ├── Recommends: opentelemetry-nodejs-autoinstrumentation1 (virtual)
 ├── Recommends: opentelemetry-dotnet-autoinstrumentation1 (virtual)
-└── Recommends: opentelemetry-python-autoinstrumentation1 (virtual)
+├── Recommends: opentelemetry-python-autoinstrumentation1 (virtual)
+└── Recommends: opentelemetry-ruby-autoinstrumentation1   (virtual)
 
 opentelemetry-injector
 └── Provides: opentelemetry-injector1
@@ -64,6 +66,14 @@ opentelemetry-nodejs-autoinstrumentation
 
 opentelemetry-dotnet-autoinstrumentation
 ├── Provides: opentelemetry-dotnet-autoinstrumentation1
+└── Suggests: opentelemetry-injector1
+
+opentelemetry-python-autoinstrumentation
+├── Provides: opentelemetry-python-autoinstrumentation1
+└── Suggests: opentelemetry-injector1
+
+opentelemetry-ruby-autoinstrumentation
+├── Provides: opentelemetry-ruby-autoinstrumentation1
 └── Suggests: opentelemetry-injector1
 ```
 
@@ -104,9 +114,11 @@ All paths follow the [Filesystem Hierarchy Standard](https://refspecs.linuxfound
 │   └── node_modules/@opentelemetry/auto-instrumentations-node/…
 ├── dotnet/
 │   └── glibc/                (managed assemblies and native profiler; see .NET layout note)
-└── python/
-    ├── glibc/                (bundled wheels, sitecustomize.py, all-dependencies.txt)
-    └── otel-config-check     (declarative configuration validator)
+├── python/
+│   ├── glibc/                (bundled wheels, sitecustomize.py, all-dependencies.txt)
+│   └── otel-config-check     (declarative configuration validator)
+└── ruby/
+    └── glibc/                (pinned gem closure and injector entry point)
 
 /etc/opentelemetry/
 ├── injector/
@@ -116,7 +128,8 @@ All paths follow the [Filesystem Hierarchy Standard](https://refspecs.linuxfound
 │       ├── java.conf
 │       ├── nodejs.conf
 │       ├── dotnet.conf
-│       └── python.conf
+│       ├── python.conf
+│       └── ruby.conf
 ├── java/
 │   └── otel-config.yaml
 ├── nodejs/
@@ -124,6 +137,8 @@ All paths follow the [Filesystem Hierarchy Standard](https://refspecs.linuxfound
 ├── dotnet/
 │   └── otel-config.yaml
 ├── python/
+│   └── otel-config.yaml
+├── ruby/
 │   └── otel-config.yaml
 └── jmx-scraper/
     ├── config.properties
@@ -135,7 +150,8 @@ All paths follow the [Filesystem Hierarchy Standard](https://refspecs.linuxfound
     ├── opentelemetry-java.8.gz
     ├── opentelemetry-nodejs.8.gz
     ├── opentelemetry-dotnet.8.gz
-    └── opentelemetry-python.8.gz
+    ├── opentelemetry-python.8.gz
+    └── opentelemetry-ruby.8.gz
 
 /usr/share/doc/
 ├── opentelemetry-injector/
@@ -143,6 +159,7 @@ All paths follow the [Filesystem Hierarchy Standard](https://refspecs.linuxfound
 ├── opentelemetry-nodejs-autoinstrumentation/
 ├── opentelemetry-dotnet-autoinstrumentation/
 ├── opentelemetry-python-autoinstrumentation/
+├── opentelemetry-ruby-autoinstrumentation/
 ├── opentelemetry/
 └── opentelemetry-jmx-scraper/
 ```
@@ -164,7 +181,7 @@ Its configuration file does sit under the shared `/etc/opentelemetry/` tree (`jm
 
 The core package.
 Installs `libotelinject.so`, a shared library loaded into every process via `/etc/ld.so.preload`.
-At runtime, the library inspects each process to determine if it is a Java, Node.js, .NET, or Python application and, if so, activates the corresponding auto-instrumentation agent whose path is configured in the `conf.d/` drop-in files.
+At runtime, the library inspects each process to determine if it is a Java, Node.js, .NET, Python, or Ruby application and, if so, activates the corresponding auto-instrumentation agent whose path is configured in the `conf.d/` drop-in files.
 
 #### Contents
 
@@ -318,6 +335,36 @@ When `sitecustomize.py` is executed it inserts the `cp3<minor>` directory matchi
 | Suggests | `opentelemetry-injector1` | `opentelemetry-injector1` |
 | Config files | `/etc/opentelemetry/python` | `/etc/opentelemetry/python` |
 
+### `opentelemetry-ruby-autoinstrumentation`
+
+The package build reads the exact dependency closure pinned in `packaging/common/ruby/Gemfile.lock`, downloads the corresponding gems from RubyGems, verifies each artifact against the SHA-256 digest in the lockfile, and extracts the bundle without requiring Ruby on the build host.
+The native `google-protobuf` gem is selected for the target Linux architecture, so an amd64 build never packages an arm64 binary, and vice versa.
+The injector sets `RUBYOPT` to load a wrapper under `glibc/` and sets `OTEL_RUBY_ADDITIONAL_GEM_PATH` to that directory.
+
+The wrapper checks the minimum Ruby version and the availability of the matching protobuf extension before loading Bundler.
+By default it loads the upstream entry point from the gem's own `lib/` directory so that relative imports resolve.
+With `OTEL_CONFIG_FILE` set, it uses `opentelemetry-config` to install the providers and activates instrumentations after `Bundler.require` loads the application's libraries.
+
+#### Contents
+
+| Path | Description |
+|------|-------------|
+| `/usr/lib/opentelemetry/ruby/glibc/opentelemetry-auto-instrumentation.rb` | Fixed entry point required through `RUBYOPT` |
+| `/usr/lib/opentelemetry/ruby/glibc/gems/…` | Pinned OpenTelemetry Ruby dependency closure and target-architecture protobuf runtime |
+| `/etc/opentelemetry/injector/conf.d/ruby.conf` | Drop-in: `ruby_auto_instrumentation_agent_path_prefix=/usr/lib/opentelemetry/ruby` |
+| `/etc/opentelemetry/ruby/otel-config.yaml` | Ruby declarative configuration reference |
+| `/usr/share/man/man8/opentelemetry-ruby.8.gz` | Man page |
+| `/usr/share/doc/opentelemetry-ruby-autoinstrumentation/Gemfile.lock` | Locked versions and SHA-256 checksums for both architectures |
+
+#### Package metadata
+
+| Field | DEB | RPM |
+|-------|-----|-----|
+| Architecture | `amd64` or `arm64` | `x86_64` or `aarch64` |
+| Provides | `opentelemetry-ruby-autoinstrumentation1` | `opentelemetry-ruby-autoinstrumentation1` |
+| Suggests | `opentelemetry-injector1` | `opentelemetry-injector1` |
+| Config files | `/etc/opentelemetry/ruby` | `/etc/opentelemetry/ruby` |
+
 ### `opentelemetry`
 
 A metapackage with no files of its own (besides a README under `/usr/share/doc/`).
@@ -333,6 +380,7 @@ It exists so that `apt install opentelemetry` or `yum install opentelemetry` pul
 | Recommends | `opentelemetry-nodejs-autoinstrumentation1` | `opentelemetry-nodejs-autoinstrumentation1` |
 | Recommends | `opentelemetry-dotnet-autoinstrumentation1` | `opentelemetry-dotnet-autoinstrumentation1` |
 | Recommends | `opentelemetry-python-autoinstrumentation1` | `opentelemetry-python-autoinstrumentation1` |
+| Recommends | `opentelemetry-ruby-autoinstrumentation1` | `opentelemetry-ruby-autoinstrumentation1` |
 
 Every dependency uses a virtual name rather than a concrete package name.
 
@@ -452,6 +500,7 @@ Folding it into the metapackage's dependency graph would incorrectly imply it is
 | `dotnet_auto_instrumentation_agent_path_prefix` | `conf.d/dotnet.conf` | Directory prefix for the .NET agent (injector appends `glibc/` or `musl/`) |
 | `dotnet_auto_instrumentation_minimum_dotnet_major_version` | `conf.d/dotnet.conf` | Oldest .NET major version the injector instruments; applications whose `runtimeconfig.json` targets an older version are skipped |
 | `python_auto_instrumentation_agent_path_prefix` | `conf.d/python.conf` | Path prefix for the Python agent (the injector resolves the `glibc/` subdirectory and prepends it to `PYTHONPATH`) |
+| `ruby_auto_instrumentation_agent_path_prefix` | `conf.d/ruby.conf` | Path prefix for the Ruby bundle (the injector resolves `glibc/`, sets `RUBYOPT` to the fixed entry point, and sets `OTEL_RUBY_ADDITIONAL_GEM_PATH`) |
 | `all_auto_instrumentation_agents_env_path` | `injector.conf` | Path to the default environment variables file |
 
 ### Declarative configuration
@@ -475,7 +524,7 @@ The shipped file deliberately interpolates the variables the injector injects (e
 
 ## Component versioning
 
-Each language package bundles pre-built upstream artifacts (a JAR, a `node_modules` tree, .NET binaries).
+Each language package bundles upstream instrumentation artifacts or a pinned dependency closure (for example, a JAR, a `node_modules` tree, .NET binaries, Python wheels, or Ruby gems).
 Users and security teams need to know which versions are inside a given package without extracting and inspecting the files.
 See [#13](https://github.com/open-telemetry/opentelemetry-packaging/issues/13) for the full discussion.
 
@@ -509,6 +558,7 @@ This is critical for `Conflicts`/`Replaces` to work correctly.
 | `opentelemetry-nodejs-autoinstrumentation` | `/usr/lib/opentelemetry/nodejs/`, `/etc/opentelemetry/injector/conf.d/nodejs.conf`, `/etc/opentelemetry/nodejs/` |
 | `opentelemetry-dotnet-autoinstrumentation` | `/usr/lib/opentelemetry/dotnet/`, `/etc/opentelemetry/injector/conf.d/dotnet.conf`, `/etc/opentelemetry/dotnet/` |
 | `opentelemetry-python-autoinstrumentation` | `/usr/lib/opentelemetry/python/`, `/etc/opentelemetry/injector/conf.d/python.conf`, `/etc/opentelemetry/python/` |
+| `opentelemetry-ruby-autoinstrumentation` | `/usr/lib/opentelemetry/ruby/`, `/etc/opentelemetry/injector/conf.d/ruby.conf`, `/etc/opentelemetry/ruby/` |
 | `opentelemetry` | `/usr/share/doc/opentelemetry/` |
 | `opentelemetry-jmx-scraper` | `/usr/lib/opentelemetry-jmx-scraper/`, `/etc/opentelemetry/jmx-scraper/`, `/usr/lib/systemd/system/opentelemetry-jmx-scraper.service` |
 
@@ -527,6 +577,7 @@ Each upstream language package declares a virtual package via `--provides` that 
 | `opentelemetry-nodejs-autoinstrumentation` | `opentelemetry-nodejs-autoinstrumentation1` |
 | `opentelemetry-dotnet-autoinstrumentation` | `opentelemetry-dotnet-autoinstrumentation1` |
 | `opentelemetry-python-autoinstrumentation` | `opentelemetry-python-autoinstrumentation1` |
+| `opentelemetry-ruby-autoinstrumentation` | `opentelemetry-ruby-autoinstrumentation1` |
 
 ### Vendor package naming
 

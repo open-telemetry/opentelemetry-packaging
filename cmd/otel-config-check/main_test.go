@@ -146,7 +146,7 @@ func TestDuplicateKeysAcceptedWithWarning(t *testing.T) {
 // is valid as shipped: pointing OTEL_CONFIG_FILE at it must never deactivate
 // instrumentation.
 func TestShippedConfigIsValid(t *testing.T) {
-	for _, language := range []string{"java", "nodejs", "dotnet", "python"} {
+	for _, language := range []string{"java", "nodejs", "dotnet", "python", "ruby"} {
 		t.Run(language, func(t *testing.T) {
 			warning, err := checkFile(filepath.Join("..", "..", "packaging", "common", language, "otel-config.yaml"))
 			assert.NoError(t, err)

@@ -1,0 +1,28 @@
+.\" Copyright The OpenTelemetry Authors
+.\" SPDX-License-Identifier: Apache-2.0
+.TH OPENTELEMETRY-RUBY 8 "@DATE@" "opentelemetry-ruby-autoinstrumentation @UPSTREAM_VERSION@" "System Administration"
+.SH NAME
+opentelemetry-ruby \- OpenTelemetry Ruby automatic instrumentation
+.SH DESCRIPTION
+Installs a pinned OpenTelemetry Ruby gem closure below
+.B /usr/lib/opentelemetry/ruby/glibc
+and registers that prefix with the OpenTelemetry injector.
+.SH REQUIREMENTS
+CRuby 3.3, 3.4, or 4.0 with Bundler on a glibc-based system.
+Other interpreters run without instrumentation.
+.SH CONFIGURATION
+The agent installs instrumentations when the application calls Bundler.require.
+Set OTEL_RUBY_REQUIRE_BUNDLER=true to invoke it at startup.
+Set OTEL_CONFIG_FILE to the reference file below to enable declarative configuration.
+.SH FILES
+.TP
+.B /usr/lib/opentelemetry/ruby/glibc/opentelemetry-auto-instrumentation.rb
+Injector entry point.
+.TP
+.B /etc/opentelemetry/injector/conf.d/ruby.conf
+Injector path-prefix registration.
+.TP
+.B /etc/opentelemetry/ruby/otel-config.yaml
+Reference configuration for the Ruby SDK.
+.SH SEE ALSO
+.BR opentelemetry-injector (8)

@@ -1,0 +1,39 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+## Set OTEL_CONFIG_FILE=/etc/opentelemetry/ruby/otel-config.yaml to use
+## this reference with the Ruby auto-instrumentation package.
+## Keep the injector's endpoint, headers, and resource attributes in
+## default_env.conf. File-based OTLP endpoints include the signal path.
+
+file_format: "1.0"
+
+resource:
+  attributes:
+    - name: service.name
+      value: "${OTEL_SERVICE_NAME:-unknown_service}"
+  attributes_list: "${OTEL_RESOURCE_ATTRIBUTES:-}"
+
+tracer_provider:
+  processors:
+    - batch:
+        exporter:
+          otlp_http:
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/traces
+            headers_list: "${OTEL_EXPORTER_OTLP_HEADERS:-}"
+
+meter_provider:
+  readers:
+    - periodic:
+        exporter:
+          otlp_http:
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/metrics
+            headers_list: "${OTEL_EXPORTER_OTLP_HEADERS:-}"
+
+logger_provider:
+  processors:
+    - batch:
+        exporter:
+          otlp_http:
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/logs
+            headers_list: "${OTEL_EXPORTER_OTLP_HEADERS:-}"

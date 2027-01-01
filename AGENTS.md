@@ -12,7 +12,7 @@ Local builds and CI run the same specs through debbuild and rpmbuild in containe
 make packages                  # Build all DEB + RPM packages (obs-sources, then debbuild and rpmbuild in containers)
 make deb-packages              # Build DEB packages only, into build/deb-rebuild/
 make rpm-packages              # Build RPM packages only, into build/rpm-rebuild/
-make deb-package-<component>   # Build a single DEB (injector, java, nodejs, dotnet, python, meta), into build/deb-rebuild-<component>/
+make deb-package-<component>   # Build a single DEB (injector, java, nodejs, dotnet, python, ruby, meta), into build/deb-rebuild-<component>/
 make rpm-package-<component>   # Build a single RPM, into build/rpm-rebuild-<component>/
 make deb-test-packages         # deb-packages plus the next-version injector and the mock vendor package the E2E tests need
 make rpm-test-packages         # Same for RPM
@@ -53,9 +53,10 @@ make clean                     # Remove build/
 - `packaging/common/` — Config files, POSIX lifecycle scripts, man page templates (referenced by builder)
 - `packaging/repo/` — debbuild and rpmbuild scripts that build the specs the way OBS does, and the local APT/YUM test repo generation scripts (all run in containers)
 - `packaging/tests/metadata/` — Host-side tests using native Go parsers (no CLI tools)
-- `packaging/tests/{java,nodejs,dotnet,python}/` — Testcontainers-based E2E telemetry tests; `python/` also hosts the sitecustomize.py interpreter compatibility tests (unit tests live next to the script)
+- `packaging/tests/{java,nodejs,dotnet,python,ruby}/` — Testcontainers-based E2E telemetry tests; `python/` also hosts the sitecustomize.py interpreter compatibility tests (unit tests live next to the script)
 - `packaging/tests/lifecycle/` — Package lifecycle tests (preload scripts, config handling, install/remove)
 - `packaging/tests/vendor/` — Vendor replacement tests; `mkvendor/` writes the OBS sources of the mock acme package
+- `packaging/common/ruby/Gemfile.lock` — Bundler versions and SHA-256 checksums for the Ruby agent and its dependencies
 - `packaging/common/<component>/release.txt` — Renovate-managed upstream version pins (Python pins live in `packaging/common/python/requirements.txt`, and the test tooling pins in `packaging/common/python/test-requirements-*.txt`); `meta/release.txt` is the metapackage version, bumped by hand
 
 ## Coding conventions
