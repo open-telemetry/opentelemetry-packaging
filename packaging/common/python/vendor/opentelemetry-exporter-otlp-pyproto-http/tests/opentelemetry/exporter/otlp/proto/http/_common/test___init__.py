@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from math import inf
 from threading import Thread
 from unittest.mock import Mock, patch
+from urllib.error import URLError
 
 import pytest
 
@@ -116,3 +117,16 @@ def test_post_with_infinite_timeout_sends_the_request():
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.parametrize("timeout_sec", [0, -0.001, -inf])
+def test_post_with_non_positive_timeout_raises_url_error(timeout_sec):
+    # urlopen raises ValueError for a non-positive timeout, which the
+    # exporters do not catch, so _post must report it as a timeout instead.
+    with patch(
+        "opentelemetry.exporter.otlp.proto.http._common.urlopen"
+    ) as urlopen:
+        with pytest.raises(URLError) as excinfo:
+            _post("http://127.0.0.1:1/v1/traces", b"", {}, timeout_sec, None)
+    assert isinstance(excinfo.value.reason, TimeoutError)
+    urlopen.assert_not_called()

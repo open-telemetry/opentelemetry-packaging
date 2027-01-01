@@ -13,8 +13,10 @@ from opentelemetry.exporter.otlp._proto.grpc._pygrpc.api import (
 )
 
 from opentelemetry.exporter.otlp._proto.common._internal._log_encoder import encode_logs
+from opentelemetry.exporter.otlp._proto.common._timeout import resolve_timeout
 from opentelemetry.exporter.otlp._proto.grpc.exporter import (
     OTLPExporterMixin,
+    _DEFAULT_TIMEOUT,
     _get_credentials,
     environ_to_compression,
 )
@@ -33,6 +35,7 @@ from opentelemetry.sdk.environment_variables import (
     OTEL_EXPORTER_OTLP_LOGS_HEADERS,
     OTEL_EXPORTER_OTLP_LOGS_INSECURE,
     OTEL_EXPORTER_OTLP_LOGS_TIMEOUT,
+    OTEL_EXPORTER_OTLP_TIMEOUT,
 )
 from opentelemetry.semconv._incubating.attributes.otel_attributes import OtelComponentTypeValues
 
@@ -72,8 +75,11 @@ class OTLPLogExporter(
                 OTEL_EXPORTER_OTLP_LOGS_CLIENT_CERTIFICATE,
             )
 
-        environ_timeout = environ.get(OTEL_EXPORTER_OTLP_LOGS_TIMEOUT)
-        environ_timeout = float(environ_timeout) if environ_timeout is not None else None
+        timeout = resolve_timeout(
+            timeout,
+            (OTEL_EXPORTER_OTLP_LOGS_TIMEOUT, OTEL_EXPORTER_OTLP_TIMEOUT),
+            _DEFAULT_TIMEOUT,
+        )
 
         compression = (
             environ_to_compression(OTEL_EXPORTER_OTLP_LOGS_COMPRESSION)
@@ -87,7 +93,7 @@ class OTLPLogExporter(
             insecure=insecure,
             credentials=credentials,
             headers=headers or environ.get(OTEL_EXPORTER_OTLP_LOGS_HEADERS),
-            timeout=timeout or environ_timeout,
+            timeout=timeout,
             compression=compression,
             stub=LogsServiceStub,
             result=LogRecordExportResult,

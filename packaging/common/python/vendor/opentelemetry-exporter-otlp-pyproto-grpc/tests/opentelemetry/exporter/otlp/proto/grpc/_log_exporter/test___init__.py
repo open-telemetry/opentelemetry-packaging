@@ -12,6 +12,8 @@ from opentelemetry.exporter.otlp._proto.grpc._pygrpc.api import Compression, Sta
 from opentelemetry.exporter.otlp.proto.grpc._log_exporter import OTLPLogExporter
 from opentelemetry.sdk._logs.export import LogRecordExportResult
 
+from .._timeout_cases import assert_timeout_resolution
+
 _INSECURE_CH = "opentelemetry.exporter.otlp.proto.grpc.exporter.insecure_channel"
 
 
@@ -68,6 +70,11 @@ class TestOTLPLogExporterConstructor(unittest.TestCase):
             exporter = _make_exporter()
         self.assertEqual(exporter._timeout, 12.0)
         exporter.shutdown()
+
+    def test_timeout_resolution(self):
+        assert_timeout_resolution(
+            self, _make_exporter, "OTEL_EXPORTER_OTLP_LOGS_TIMEOUT"
+        )
 
     def test_logs_insecure_env_var_true(self):
         with patch.dict("os.environ", {"OTEL_EXPORTER_OTLP_LOGS_INSECURE": "true"}):

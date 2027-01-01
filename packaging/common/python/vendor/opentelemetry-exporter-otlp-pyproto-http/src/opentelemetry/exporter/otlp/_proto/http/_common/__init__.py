@@ -70,6 +70,16 @@ def _post(
     timeout_sec: float,
     ssl_context: ssl.SSLContext,
 ) -> tuple[int, str]:
+    if timeout_sec <= 0:
+        # No time is left before the deadline. urlopen rejects a negative
+        # timeout with ValueError, which the exporters do not catch, and
+        # takes 0 as non-blocking mode, so the connect fails with a
+        # misleading "Operation now in progress". Report a timeout instead,
+        # which the retry loop ends the export on. abs() is -timeout_sec
+        # here, without printing "-0.000" for a timeout of 0.0.
+        raise URLError(
+            TimeoutError(f"Export deadline exceeded by {abs(timeout_sec):.3f}s")
+        )
     request = Request(url, data=data, headers=headers, method="POST")
     try:
         with urlopen(
